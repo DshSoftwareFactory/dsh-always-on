@@ -195,6 +195,26 @@ test('a presented file downloads from its session, running or not', async () => 
   rmSync(join(workspace, 'out'), { recursive: true });
 });
 
+test('`link/../file` names the file next to the link target, for saves and downloads', async () => {
+  const at = join(workspace, 'dotdot');
+  mkdirSync(join(at, 'target', 'deep'), { recursive: true });
+  writeFileSync(join(at, 'a.txt'), 'beside the link\n');
+  writeFileSync(join(at, 'target', 'a.txt'), 'beside the target\n');
+  symlinkSync(join('target', 'deep'), join(at, 'link'));
+  const path = 'dotdot/link/../a.txt';
+  const host = realHost();
+  host.download.sessionQuery.readEvent = async () => ({
+    target: { type: 'deliverables/presented', data: { files: [{ path }] } },
+    session: { cwd: workspace },
+  });
+  const res = await downloadPresented(host.download, 'sess');
+  assert.equal(await res.text(), 'beside the target\n');
+  assert.equal((await save(host.save, { path, content: 'saved\n', force: true })).status, 200);
+  assert.equal(readFileSync(join(at, 'target', 'a.txt'), 'utf8'), 'saved\n');
+  assert.equal(readFileSync(join(at, 'a.txt'), 'utf8'), 'beside the link\n');
+  rmSync(at, { recursive: true });
+});
+
 test('a version-checked save writes atomically and returns the real new version', async () => {
   const file = join(workspace, 'a.txt');
   writeFileSync(file, 'one\r\n');

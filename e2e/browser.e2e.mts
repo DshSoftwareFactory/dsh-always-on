@@ -109,7 +109,10 @@ window.__menus=[];window.__tabsOpened=[];window.__sessionsOpened=[];window.__wor
 const params=new URLSearchParams(location.search);
 const t=(k,v)=>k+(v?JSON.stringify(v):'');
 // How the Host takes a file: {path}, absolute (DSH >= 0.4.0-alpha.2), or with ?legacy=1 a string.
-const refusal=(file)=>typeof file!==(params.get('legacy')?'string':'object')?'gateway/input-invalid':typeof file==='object'&&!file.path.startsWith('/')?'gateway/bad-request':undefined;
+const refusal=(file)=>{
+  if(typeof file!==(params.get('legacy')?'string':'object'))return 'gateway/input-invalid';
+  if(typeof file==='object'&&!file.path.startsWith('/'))return 'gateway/bad-request';
+};
 const onFile=(run)=>async(sessionId,file)=>{(window.__remoteCalls=window.__remoteCalls||[]).push(typeof file);const code=refusal(file);return code?{ok:false,error:{code}}:run(typeof file==='object'?file.path:file);};
 const ctx={effect:(f)=>f(),locale:{register:()=>()=>{},bind:()=>t},
  sidebarRight:{openResource:(a,o)=>window.__opened.push([a,o]),mounted:{getSnapshot:()=>window.__mounted},openTab:(k)=>{window.__tabsOpened.push(k)},registerCloseHandler:(k,f)=>{window.__closeHandlers[k]=f;return()=>{}},
@@ -429,12 +432,12 @@ await check(
   },
 );
 
-for (const [api, extra, calls] of [
-  ['{ path }', '', ['object']],
-  ['string (DSH < 0.4.0-alpha.2)', '&legacy=1', ['object', 'string']],
+for (const [api, fileName, extra, calls] of [
+  ['{ path }', 'api-new.txt', '', ['object']],
+  ['string (DSH < 0.4.0-alpha.2)', 'api-legacy.txt', '&legacy=1', ['object', 'string']],
 ] as const) {
   await check(`the editor reads and saves with the ${api} workspaceFiles API`, async (page) => {
-    const f = join(dir, `api${calls.length}.txt`);
+    const f = join(dir, fileName);
     writeFileSync(f, 'one');
     await open(page, f, `&cdn=0${extra}`);
     await page.waitForSelector('textarea.dlf-ed-text');
@@ -1049,17 +1052,17 @@ await check(
   },
 );
 
-for (const [why, extra] of [
-  ['has no stat', '&nostat=1'],
-  ['takes absolute paths only', ''],
+for (const [why, folder, extra] of [
+  ['has no stat', 'unplaced-no-stat', '&nostat=1'],
+  ['takes absolute paths only', 'unplaced-absolute-only', ''],
 ] as const) {
   const title = `Folder delete: a dirty tab blocks it when the Host ${why} (fails closed)`;
   await check(title, async (page) => {
-    const d = join(dir, `unplaced${extra.length}`);
+    const d = join(dir, folder);
     mkdirSync(d, { recursive: true });
     writeFileSync(join(d, 'c.txt'), 'cc');
     // No workspace root on the client and no answer from the Host: the
-    // relative tab path cannot be resolved, so it must count as inside.
+    // relative tab path cannot be resolved, so its unsaved edits must block.
     await page.goto(`${base}/?what=actions&nocwd=1${extra}&abs=${encodeURIComponent(d)}`);
     await page.evaluate((a: string) => {
       (window as any).__tabs = [{ id: 'tab1', kind: 'dlf-editor', contentId: a }];
@@ -1098,6 +1101,22 @@ for (const [why, extra] of [
     assert.equal(readFileSync(join(d, 'c.txt'), 'utf8'), 'cc');
   });
 }
+
+await check('Folder rename: a clean tab the Host cannot place is left alone', async (page) => {
+  const d = join(dir, 'unplaced-clean');
+  mkdirSync(d);
+  await page.goto(`${base}/?what=actions&nocwd=1&abs=${encodeURIComponent(d)}`);
+  await page.evaluate((a: string) => {
+    (window as any).__tabs = [{ id: 'other', kind: 'text', contentId: a }];
+  }, fileAddr('elsewhere/c.txt'));
+  await menuRun(page, 'directory', d, 'rename');
+  await page.fill('[data-dlf-dialog] input', 'unplaced-renamed');
+  await page.press('[data-dlf-dialog] input', 'Enter');
+  await page.waitForFunction(() => !document.querySelector('[data-dlf-dialog]'));
+  assert.ok(statSync(join(dir, 'unplaced-renamed')).isDirectory());
+  assert.deepEqual(await page.evaluate(() => (window as any).__closed ?? []), []);
+  assert.deepEqual(await page.evaluate(() => (window as any).__opened), []);
+});
 
 await check('Folder delete: an older Host places a relative tab outside it', async (page) => {
   const d = join(dir, 'placed');

@@ -10,10 +10,10 @@ import type {
   SandboxPolicy,
   SaveContext,
   SaveRegisterContext,
-  WorkspaceFilesService,
   WriteIntent,
 } from '../src/context.ts';
 import { handleSave, MAX_SAVE_BYTES, registerSaveRoute } from '../src/save-route.ts';
+import { fakeWorkspaceFiles } from './fake-workspace-files.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'dlf-save-'));
 mkdirSync(join(dir, 'sub'));
@@ -35,28 +35,6 @@ interface Write {
 
 type FakeSaveCtx = SaveContext & { writes: Write[] };
 
-/**
- * `workspaceFiles` as DSH >= 0.4.0-alpha.2 has it (`roots`, `{ path }`) or as
- * earlier ones do (`legacy`), each refusing the other's arguments.
- */
-function fakeWorkspaceFiles(legacy: boolean): WorkspaceFilesService {
-  return {
-    async scopeOf(sessionId) {
-      if (sessionId !== 'sess' && sessionId !== 'cold') return undefined;
-      return legacy
-        ? { sessionId, workspaceRoot: dir }
-        : { sessionId, roots: [{ host: { kind: 'local' }, rootDir: dir }] };
-    },
-    async stat(scope, location) {
-      assert.equal('roots' in scope, !legacy);
-      const path = legacy ? location : (location as { path: string }).path;
-      assert.ok(typeof path === 'string' && path.startsWith('/'), `absolute path, got ${path}`);
-      if (path.includes('outside')) return { absolutePath: join(tmpdir(), 'dlf-outside.txt') };
-      return { absolutePath: path };
-    },
-  };
-}
-
 /** A fake Host context backed by the real filesystem, mirroring fs.writeText's version guard. */
 function fakeCtx({
   mode = 'workspace-write',
@@ -69,6 +47,7 @@ function fakeCtx({
 } = {}): FakeSaveCtx {
   const writes: Write[] = [];
   const session: LiveSession = { id: 'sess' };
+  const files = fakeWorkspaceFiles({ root: dir, sessions: ['sess', 'cold'], legacy });
   return {
     writes,
     fs: {
@@ -116,7 +95,14 @@ function fakeCtx({
         sessionId: s.id,
       }),
     },
-    workspaceFiles: fakeWorkspaceFiles(legacy),
+    workspaceFiles: {
+      ...files,
+      async stat(scope, file, signal) {
+        const found = await files.stat(scope, file, signal);
+        const outside = found.absolutePath.includes('outside');
+        return outside ? { absolutePath: join(tmpdir(), 'dlf-outside.txt') } : found;
+      },
+    },
   };
 }
 

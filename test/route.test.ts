@@ -18,6 +18,7 @@ import {
   handleDownload,
   registerDownloadRoute,
 } from '../src/download-route.ts';
+import { fakeWorkspaceFiles } from './fake-workspace-files.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'dlf-'));
 const big = join(dir, 'big file é.bin');
@@ -68,20 +69,7 @@ function fakeCtx(legacy = false): DownloadContext {
         };
       },
     },
-    workspaceFiles: {
-      async scopeOf(sessionId) {
-        if (sessionId !== 's') return undefined;
-        return legacy
-          ? { sessionId, workspaceRoot: dir }
-          : { sessionId, roots: [{ host: { kind: 'local' }, rootDir: dir }] };
-      },
-      async stat(scope, location) {
-        assert.equal('roots' in scope, !legacy);
-        const path = legacy ? location : (location as { path: string }).path;
-        assert.ok(typeof path === 'string' && path.startsWith('/'), `absolute path, got ${path}`);
-        return { absolutePath: path };
-      },
-    },
+    workspaceFiles: fakeWorkspaceFiles({ root: dir, sessions: ['s'], legacy }),
     workspaceChanges: {
       summary: (_id: string, seq: number) =>
         seq === 1 ? { cwd: dir, files: [{ path: 'big file é.bin' }] } : undefined,
