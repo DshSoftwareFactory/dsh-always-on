@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path';
 import type { SaveContext, SaveRegisterContext, WriteIntent } from './context.ts';
 import { assertWritable } from './fence.ts';
 import { failureStatus, failWith, handlePost, json, jsonObject, registerRoute } from './http.ts';
+import { statSessionFile } from './session-file.ts';
 import { policyFor } from './session-policy.ts';
 
 export const SAVE_PATH = '/api/save.file';
@@ -65,8 +66,11 @@ export function handleSave(ctx: SaveContext, request: Request): Promise<Response
     const policy = await policyFor(ctx, input.sessionId, signal);
     if (policy === undefined) return fail(404, 'session not found');
 
-    const scope = { sessionId: input.sessionId, workspaceRoot: policy.workspaceRoot };
-    const { absolutePath } = await ctx.workspaceFiles.stat(scope, input.path, signal);
+    const { absolutePath } = await statSessionFile(
+      ctx.workspaceFiles,
+      { sessionId: input.sessionId, root: policy.workspaceRoot, path: input.path },
+      signal,
+    );
     if (!isAbsolute(absolutePath)) return fail(400, 'absolute path required');
     const { fs } = ctx;
     const processPath = fs.processPathFromHostPath(absolutePath);

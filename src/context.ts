@@ -76,12 +76,25 @@ export interface SaveFs {
   ): Promise<WriteOutcome>;
 }
 
+/** What a Session's files resolve against: `roots` since DSH 0.4.0-alpha.2, `workspaceRoot` before. */
+export type WorkspaceFileScope =
+  | { sessionId: string; roots: readonly unknown[] }
+  | { sessionId: string; workspaceRoot: string };
+
+export interface FileStat {
+  absolutePath: string;
+  version?: string | undefined;
+}
+
+/** Called through statSessionFile (src/session-file.ts), which knows both APIs. */
 export interface WorkspaceFilesService {
+  scopeOf(sessionId: string, signal?: AbortSignal): Promise<WorkspaceFileScope | undefined>;
+  /** `file` is `{ path }` for a scope with `roots`, else a string. */
   stat(
-    scope: { sessionId: string; workspaceRoot: string },
-    path: string,
-    signal?: AbortSignal,
-  ): Promise<{ absolutePath: string; version?: string | undefined }>;
+    scope: WorkspaceFileScope,
+    file: { path: string } | string,
+    signal: AbortSignal,
+  ): Promise<FileStat>;
 }
 
 export interface SessionQueryService {

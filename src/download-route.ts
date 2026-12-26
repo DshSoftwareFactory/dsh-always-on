@@ -2,6 +2,7 @@ import { stat as hostStat } from 'node:fs/promises';
 import { basename, isAbsolute } from 'node:path';
 import type { DownloadContext, DownloadRegisterContext } from './context.ts';
 import { failureStatus, registerRoute } from './http.ts';
+import { statSessionFile } from './session-file.ts';
 
 export const DOWNLOAD_PATH = '/api/download.file';
 /** Bytes read from the filesystem per stream pull. */
@@ -87,9 +88,10 @@ async function locate(
     const files = target.type === 'deliverables/presented' ? target.data?.files : undefined;
     const file = Array.isArray(files) ? files[index] : undefined;
     if (!isPresentedFile(file)) return text(404, 'presented file not found', request.method);
-    const { absolutePath } = await ctx.workspaceFiles.stat(
-      { sessionId: id, workspaceRoot: session.cwd ?? ctx.sandboxPolicy.workspaceRoot },
-      file.path,
+    const root = session.cwd ?? ctx.sandboxPolicy.workspaceRoot;
+    const { absolutePath } = await statSessionFile(
+      ctx.workspaceFiles,
+      { sessionId: id, root, path: file.path },
       request.signal,
     );
     return absolutePath;
@@ -99,9 +101,9 @@ async function locate(
     if (summary === undefined) return text(404, 'change summary unavailable', request.method);
     const file = summary.files[index];
     if (file === undefined) return text(404, 'changed file not found', request.method);
-    const { absolutePath } = await ctx.workspaceFiles.stat(
-      { sessionId: id, workspaceRoot: summary.cwd },
-      file.path,
+    const { absolutePath } = await statSessionFile(
+      ctx.workspaceFiles,
+      { sessionId: id, root: summary.cwd, path: file.path },
       request.signal,
     );
     return absolutePath;

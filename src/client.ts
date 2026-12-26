@@ -1223,8 +1223,9 @@ span:has(+[data-presented-files-row]){display:none}
      * (`cwd`) known it is joined to it; without it, a relative path whose
      * suffix fits is resolved by the Host (`workspaceFiles.stat`), so `a.txt`
      * never matches `/ws/sub/a.txt`. When the Host cannot answer (an older
-     * Harness without that call, or a failed call), the tab counts as shown:
-     * a dirty tab then blocks the rename or delete instead of losing its edits.
+     * Harness without that call, one that takes absolute paths only, or a
+     * failed call), the tab counts as shown: a dirty tab then blocks the
+     * rename or delete instead of losing its edits.
      */
     async function tabsShowing(
       sidebarRight: SidebarRight,
@@ -1250,8 +1251,11 @@ span:has(+[data-presented-files-row]){display:none}
         const stat = remote.workspaceFiles.stat;
         if (typeof stat !== 'function') return true;
         try {
-          const result = await stat.call(remote.workspaceFiles, sessionId, path);
-          return result.ok && covers(result.value.absolutePath);
+          const result = await withFileArgument(path, (file) =>
+            stat.call(remote.workspaceFiles, sessionId, file),
+          );
+          if (result.ok) return covers(result.value.absolutePath);
+          return result.error?.code !== 'workspace-file/not-found';
         } catch {
           return true;
         }
@@ -2115,16 +2119,33 @@ span:has(+[data-presented-files-row]){display:none}
       failed: 'editor.loadError',
     };
 
+    /** How `workspaceFiles` calls name a file: `{ path }` since DSH 0.4.0-alpha.2, a string before. */
+    type FileArgument = { path: string } | string;
+    type RemoteFailure = { ok: false; error?: { code?: string } };
+
+    /**
+     * Make a `workspaceFiles` call with the file argument this Harness takes:
+     * `{ path }` first, then the string if the Host refuses that shape. It
+     * checks arguments before running the call, so nothing runs twice.
+     */
+    async function withFileArgument<T extends { ok: true } | RemoteFailure>(
+      path: string,
+      call: (file: FileArgument) => Promise<T>,
+    ): Promise<T> {
+      const result = await call({ path });
+      return !result.ok && result.error?.code === 'gateway/input-invalid' ? call(path) : result;
+    }
+
     interface RemoteWorkspaceFiles {
       /** Absolute path of a workspace file; optional on older Harnesses. */
       stat?(
         sessionId: string,
-        path: string,
+        file: FileArgument,
         signal?: AbortSignal,
-      ): Promise<{ ok: true; value: { absolutePath: string } } | { ok: false }>;
+      ): Promise<{ ok: true; value: { absolutePath: string } } | RemoteFailure>;
       readBytes(
         sessionId: string,
-        path: string,
+        file: FileArgument,
         options: { range?: { offset: number; length: number } },
         signal?: AbortSignal,
       ): Promise<
@@ -2138,7 +2159,7 @@ span:has(+[data-presented-files-row]){display:none}
               absolutePath?: string;
             };
           }
-        | { ok: false; error?: { code?: string } }
+        | RemoteFailure
       >;
     }
 
@@ -2178,11 +2199,13 @@ span:has(+[data-presented-files-row]){display:none}
     ): Promise<LoadedFile> {
       let result: Awaited<ReturnType<RemoteWorkspaceFiles['readBytes']>>;
       try {
-        result = await remote.workspaceFiles.readBytes(
-          sessionId,
-          path,
-          { range: { offset: 0, length: MAX_EDIT_BYTES + 1 } },
-          signal,
+        result = await withFileArgument(path, (file) =>
+          remote.workspaceFiles.readBytes(
+            sessionId,
+            file,
+            { range: { offset: 0, length: MAX_EDIT_BYTES + 1 } },
+            signal,
+          ),
         );
       } catch {
         return { reason: 'failed' };
