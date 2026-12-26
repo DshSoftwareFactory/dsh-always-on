@@ -1218,10 +1218,11 @@ span:has(+[data-presented-files-row]){display:none}
 
     /**
      * Open sidebar tabs (preview or editor) `showing` a Host file, or any file
-     * under a Host folder (`folder: true`), and those that may be: `unplaced`. Tab addresses hold an absolute path
-     * or one relative to the session's workspace: with the workspace root
-     * (`cwd`) known it is joined to it; without it, a relative path whose
-     * suffix fits is resolved by the Host (`workspaceFiles.stat`), so `a.txt`
+     * under a Host folder (`folder: true`), and those that may be: `unplaced`.
+     * Tab addresses hold an absolute path or one relative to the session's
+     * workspace: with the workspace root (`cwd`) known it is joined to it;
+     * without it, a relative path whose suffix fits is resolved by the Host
+     * (`workspaceFiles.stat`), so `a.txt`
      * never matches `/ws/sub/a.txt`. A path the Host finds no file at matches
      * nothing. When it cannot answer (an older Harness without that call, one
      * that takes absolute paths only, or any other failed call), the tab is
