@@ -51,7 +51,7 @@ interface Window {
 }
 
 window.__ModuleLoader__.load({
-  id: '@louisremi/dsh-always-on',
+  id: '@dsh-software-factory/dsh-always-on',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
@@ -72,10 +72,10 @@ window.__ModuleLoader__.load({
     const SUMMARY_ROUTE = 'api/folder.summary';
     const DOWNLOAD_FOLDER_ROUTE = 'api/download.folder';
     /** Slot-entry id prefix of every control this plugin registers. */
-    const OWN_ID = '@louisremi/dsh-always-on';
+    const OWN_ID = '@dsh-software-factory/dsh-always-on';
     const ERROR_MS = 4000;
 
-    const EDITOR_ID = '@louisremi/dsh-always-on/editor';
+    const EDITOR_ID = '@dsh-software-factory/dsh-always-on/editor';
     const EDITOR_KIND = 'dlf-editor';
     /** Largest file the editor opens; keep in step with MAX_SAVE_BYTES in src/save-route.ts. */
     const MAX_EDIT_BYTES = 1024 * 1024;

@@ -140,14 +140,14 @@ window.__run=async(target,path,id)=>{const c=window.__menus.find((m)=>m.target==
 {const o=document.createElement('div');o.id='overlay';document.body.appendChild(o);const Overlay=window.__regs.find(([r])=>r.name==='shell.overlay');if(Overlay)ReactDOM.createRoot(o).render(h(Overlay[1],{}));}
 const info={tab:{id:'tab1',contentId:params.get('addr'),title:'x',signal:new AbortController().signal,actions:{bindCommands:()=>()=>{}}}};
 window.__mountTitles=(titles)=>{
-  const Title=reg('sidebar.right.pane.tab.title','@louisremi/dsh-always-on/editor');
+  const Title=reg('sidebar.right.pane.tab.title','@dsh-software-factory/dsh-always-on/editor');
   ReactDOM.createRoot(document.getElementById('root')).render(h('div',null,...titles.map((title,i)=>h('div',{key:i,'data-title':title,style:{display:'flex',gap:6,alignItems:'center',height:24}},h(Title,{useTabInfo:()=>({tab:{id:'t'+i,title}}),sessionId:'sess'})))));
 };
 window.__mount=(what)=>{
   const root=ReactDOM.createRoot(document.getElementById('root'));
-  if(what==='editor') root.render(h(reg('sidebar.right.pane.tab',Object.keys({})[0]||'@louisremi/dsh-always-on/editor'),{useTabInfo:()=>info,sessionId:'sess'}));
-  else if(what==='upload') root.render(h(reg('sidebar.right.tab.files.actions',undefined,'@louisremi/dsh-always-on/editor/upload'),{sessionId:'sess',absolutePath:params.get('abs')}));
-  else if(what==='newfile'||what==='newfolder') root.render(h(reg('sidebar.right.tab.files.actions',undefined,'@louisremi/dsh-always-on/editor/new-'+what.slice(3)),{sessionId:'sess',absolutePath:params.get('abs')}));
+  if(what==='editor') root.render(h(reg('sidebar.right.pane.tab',Object.keys({})[0]||'@dsh-software-factory/dsh-always-on/editor'),{useTabInfo:()=>info,sessionId:'sess'}));
+  else if(what==='upload') root.render(h(reg('sidebar.right.tab.files.actions',undefined,'@dsh-software-factory/dsh-always-on/editor/upload'),{sessionId:'sess',absolutePath:params.get('abs')}));
+  else if(what==='newfile'||what==='newfolder') root.render(h(reg('sidebar.right.tab.files.actions',undefined,'@dsh-software-factory/dsh-always-on/editor/new-'+what.slice(3)),{sessionId:'sess',absolutePath:params.get('abs')}));
   else root.render(h(reg('sidebar.right.tab.document.actions'),{sessionId:'sess',absolutePath:params.get('abs')}));
 };
 if(params.get('what')==='titles')window.__mountTitles((params.get('t')||'').split('|'));else window.__mount(params.get('what'));
@@ -926,7 +926,9 @@ await check(
     );
     assert.ok(!ids.some((i: string) => /:open-in-app:/.test(i)), ids.join(' '));
     assert.ok(
-      ids.includes('conversation.session.header.utilities:@louisremi/dsh-always-on/show-files:'),
+      ids.includes(
+        'conversation.session.header.utilities:@dsh-software-factory/dsh-always-on/show-files:',
+      ),
     );
   },
 );

@@ -1,4 +1,4 @@
-# @louisremi/dsh-always-on
+# @dsh-software-factory/dsh-always-on
 
 A [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) plugin for running your Harness in a container, where it has **no access to your local file system**.
 
@@ -12,12 +12,23 @@ Run the Harness in a Docker container — on a NAS, a server, anywhere — and i
 ## Install
 
 ```sh
-dsh plugin --profile web add @louisremi/dsh-always-on
+dsh plugin --profile web add @dsh-software-factory/dsh-always-on
 ```
 
 Use the name of the profile your Harness runs with. The plugin loads live; restart the Harness only if the command says a restart is required.
 
 Installing from a git URL builds the plugin on install (`prepare` runs `npm run build`). If your profile is managed by pnpm it may block build scripts until you approve them (`allowBuilds`); a skipped build leaves the plugin without its `dist/`.
+
+### Coming from `@louisremi/dsh-always-on`
+
+The package had that name up to 0.9.0. Replace it instead of adding the new one next to it, which would load the plugin twice:
+
+```sh
+dsh plugin --profile web remove @louisremi/dsh-always-on
+dsh plugin --profile web add @dsh-software-factory/dsh-always-on
+```
+
+Then restart the Harness. The plugin's id in `cordis.patch.yml` is unchanged, so your settings still apply.
 
 ## Configuration
 
@@ -141,7 +152,7 @@ Switching off only the `dsh-always-on` **row** inside the package stops the plug
 
 The Harness filesystem layer has no folder operations, so the rest acts on the Host paths directly:
 
-- **Moving a folder** (rename, delete, restore) runs GNU coreutils `mv --no-copy --no-clobber -T`. Node can't rename a folder without risking replacing an empty one at the destination; `mv` can, through `renameat2(RENAME_NOREPLACE)` (see [#24](https://github.com/louisremi/dsh-always-on/issues/24) for the tradeoffs).
+- **Moving a folder** (rename, delete, restore) runs GNU coreutils `mv --no-copy --no-clobber -T`. Node can't rename a folder without risking replacing an empty one at the destination; `mv` can, through `renameat2(RENAME_NOREPLACE)` (see [#24](https://github.com/DshSoftwareFactory/dsh-always-on/issues/24) for the tradeoffs).
 - **The trash** is `.tmp/deleted/` in the workspace root, or in the extra writable directory the entry lives in. An entry on another filesystem than that directory (a volume mounted inside the workspace) gets the trash at the top of its own mount instead, so deleting it stays an instant rename rather than a silent copy of everything onto the workspace's disk; a folder that is itself a mount point is refused, since it can move nowhere. Each delete gets its own `<UTC date>-<id>` folder there. Restoring uses a token kept in the Harness's memory for 10 minutes, so the browser never names the path to restore. The plugin removes trash folders older than 30 days when it starts, after each delete, and once a day, in the workspace of every stored session (running or not), the deployment's extra writable directories, and every trash a delete used since it started (a mounted volume's trash is found that way). It removes only folders with that exact name pattern, never follows symlinks, and never crosses into another mounted filesystem.
 - **Folder downloads** are streamed by a small ZIP writer (deflate from Node's `zlib`, no dependency). Nothing is written to disk, so an abandoned download leaves nothing to clean up. A download that sends nothing for 5 minutes (the browser stopped reading) is ended, which closes the file being read; a 24-hour cap is a safety net (2 GiB in a day is 25 KB/s).
 
@@ -170,7 +181,7 @@ This plugin lets anyone who can use your Harness download and change files throu
 
 **What it does not protect against:** anyone you let into your Harness can already run shell commands and agent tools, which are far more powerful than these buttons. Keep the Harness behind a trusted boundary: localhost, a VPN or tailnet, or an authenticated reverse proxy. Mount only the directories you want it to touch, and rely on version control or backups for recovery.
 
-Found a security problem? Please [open an issue](https://github.com/louisremi/dsh-always-on/issues), or contact the maintainer privately for anything sensitive.
+Found a security problem? Please [open an issue](https://github.com/DshSoftwareFactory/dsh-always-on/issues), or contact the maintainer privately for anything sensitive.
 
 ## Limitations
 
@@ -178,7 +189,7 @@ Found a security problem? Please [open an issue](https://github.com/louisremi/ds
 - Sessions on a remote execution host (DSH ≥ `0.4.0-alpha.2`) are not supported: their files are on another machine, which the plugin cannot reach. Its file buttons and menu entries are hidden there, and the Host refuses to save, create, upload, rename, delete or restore for such a session. It also refuses when DSH cannot verify which machine a session runs on, even if it is this one. The download button on file cards still shows, but the download is refused.
 - Not meant for a Harness running on your own desktop: it switches native opening off for the whole profile (`DSH_ALWAYS_ON=0` or switching off the package turns it back on).
 - The stock client still asks for the removed `open-in-app` app list on page load, so the browser console shows one harmless 404.
-- Renaming, deleting and restoring **folders** need GNU coreutils `mv` ≥ 9.0 on the Harness host (as in the Docker images). Elsewhere (Alpine/BusyBox, macOS, Windows) they are refused with a message; files still work. See [#24](https://github.com/louisremi/dsh-always-on/issues/24).
+- Renaming, deleting and restoring **folders** need GNU coreutils `mv` ≥ 9.0 on the Harness host (as in the Docker images). Elsewhere (Alpine/BusyBox, macOS, Windows) they are refused with a message; files still work. See [#24](https://github.com/DshSoftwareFactory/dsh-always-on/issues/24).
 - A mounted volume inside the workspace gets its own `.tmp/deleted/` at the top of the mount, so the trash can appear inside a volume. A folder that is itself a mount point can't be deleted: unmount it first. A file deleted in `danger-full-access` mode from outside every workspace is copied into the workspace's trash (the only trash the plugin knows about there), which can be slow for a large file.
 - The trash is a plain `.tmp/deleted/` folder in your workspace. Version control and the agent can see it; add `.tmp/` to your `.gitignore` if needed. It is purged by the running Harness, so only while the Harness runs. A trash at the top of a mounted volume is only known after a delete there since the Harness started. A mounted volume that was inside a deleted folder stays in the trash: the purge never crosses into another filesystem, so remove it by hand.
 - Only the last deletion has a Restore button, for 10 seconds (the Harness keeps it restorable for 10 minutes). Older deletions can be restored by hand from `.tmp/deleted/` until they are 30 days old.
@@ -202,7 +213,7 @@ npm run test:e2e   # opt-in: real headless Chromium + real Monaco from the CDN (
 ## Uninstall
 
 ```sh
-dsh plugin --profile web remove @louisremi/dsh-always-on
+dsh plugin --profile web remove @dsh-software-factory/dsh-always-on
 ```
 
 ## Releasing
