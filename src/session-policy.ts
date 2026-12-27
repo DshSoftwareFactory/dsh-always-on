@@ -14,7 +14,9 @@ export type PolicyContext = Pick<
  *
  * Throws `workspace-file/host-not-authorized` for a Session that runs on a
  * remote execution host (DSH >= 0.4.0-alpha.2): its paths name files over
- * there, and the plugin would change the same paths on this Host.
+ * there, and the plugin would change the same paths on this Host. When the
+ * Harness cannot tell where a Session runs, `scopeOf` itself throws
+ * `workspace-file/host-unavailable`: also a refusal, since it may be remote.
  */
 export async function policyFor(
   ctx: PolicyContext,

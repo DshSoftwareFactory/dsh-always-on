@@ -145,6 +145,8 @@ window.__ModuleLoader__.load({
       'create.noFolder': 'That folder no longer exists.',
       'mutation.noSession': 'This session no longer exists.',
       'mutation.unmapped': 'Not possible here: this file is not on the Harness host.',
+      'mutation.hostUnverified':
+        'The Harness could not verify which machine this session runs on. Try again.',
       'rename.folderTitle': 'Rename or move folder',
       'rename.missingFolder': 'That folder no longer exists.',
       'rename.intoItself': 'A folder cannot be moved into itself.',
@@ -241,6 +243,7 @@ window.__ModuleLoader__.load({
       'create.noFolder': '该文件夹已不存在。',
       'mutation.noSession': '此会话已不存在。',
       'mutation.unmapped': '此处无法操作：该文件不在 Harness 主机上。',
+      'mutation.hostUnverified': 'Harness 无法确认此会话在哪台机器上运行，请重试。',
       'rename.folderTitle': '重命名或移动文件夹',
       'rename.missingFolder': '该文件夹已不存在。',
       'rename.intoItself': '不能把文件夹移动到它自身之中。',
@@ -695,6 +698,10 @@ span:has(+[data-presented-files-row]){display:none}
         .every((s) => s.length > 0 && s !== '.' && s !== '..' && s.trim() === s);
     }
 
+    /** Whether the plugin's Host half answered 503 (HOST_UNVERIFIED in src/http.ts), not a proxy in front of it. */
+    const hostUnverified = (status: number, error: unknown) =>
+      status === 503 && error === 'session host not verified';
+
     /**
      * Message key for a failed mutation response. A 404 means a missing session
      * (the Host says so in `error`), else the folder a create targets or the
@@ -710,6 +717,7 @@ span:has(+[data-presented-files-row]){display:none}
       if (status === 422) return 'mutation.unmapped';
       if (status === 400) return 'create.invalid';
       if (status === 403) return 'create.denied';
+      if (hostUnverified(status, body?.error)) return 'mutation.hostUnverified';
       return 'create.failed';
     }
 
@@ -902,7 +910,7 @@ span:has(+[data-presented-files-row]){display:none}
       denied: number;
       failed: number;
       cancelled: boolean;
-      /** Set when the folder is gone or the session unknown: the whole batch is refused. */
+      /** Set when the folder is gone, or the session unknown or not verified here: the whole batch is refused. */
       fatal?: string | undefined;
       abort: () => void;
     }
@@ -927,6 +935,7 @@ span:has(+[data-presented-files-row]){display:none}
           fatal: result.error === 'session not found' ? 'mutation.noSession' : 'create.noFolder',
         };
       if (result.status === 422) return { fatal: 'mutation.unmapped' };
+      if (hostUnverified(result.status, result.error)) return { fatal: 'mutation.hostUnverified' };
       return 'failed';
     }
     const UPLOAD_OUTCOMES: Record<number, 'uploaded' | 'skipped' | 'tooLarge' | 'denied'> = {
@@ -2392,7 +2401,14 @@ span:has(+[data-presented-files-row]){display:none}
                 key: answered && response.status === 404 ? 'editor.gone' : 'editor.noRoute',
               });
             } else if (response.status === 413) setSave({ state: 'error', key: 'editor.tooLarge' });
-            else setSave({ state: 'error', key: 'editor.saveError' });
+            else {
+              const error = answered ? (await response.json())?.error : undefined;
+              const unverified = hostUnverified(response.status, error);
+              setSave({
+                state: 'error',
+                key: unverified ? 'mutation.hostUnverified' : 'editor.saveError',
+              });
+            }
           } catch {
             setSave({ state: 'error', key: 'editor.saveError' });
           }

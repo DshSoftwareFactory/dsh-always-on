@@ -51,6 +51,7 @@ import {
 } from '../src/entry-route.ts';
 import { canonicalPath, landedInside, mayWrite } from '../src/fence.ts';
 import { FOLDER_LIMITS, handleDownloadFolder, handleFolderSummary } from '../src/folder-route.ts';
+import { HOST_UNVERIFIED } from '../src/http.ts';
 import { undoMkdir } from '../src/paths.ts';
 import { handleSave } from '../src/save-route.ts';
 import { statSessionFile } from '../src/session-file.ts';
@@ -92,8 +93,11 @@ interface HostOptions {
   extraRoots?: string[];
   /** The session's workspace root; defaults to the fixture workspace. */
   workspaceRoot?: string;
-  /** The session runs on a remote execution host, in a directory of the same path. */
-  remote?: boolean;
+  /**
+   * `remote`: the session runs on a remote execution host, in a directory of
+   * the same path. `unverified`: the Harness cannot tell where it runs.
+   */
+  runsOn?: 'remote' | 'unverified';
 }
 
 /** The Harness services the routes consume, built from the real packages. */
@@ -109,7 +113,9 @@ function realHost(mode: Mode = 'workspace-write', options: HostOptions = {}) {
       sessionId: session.id,
     }),
   };
-  const sessions = { get: (id: string) => (id === 'sess' ? { id, seq: 0 } : undefined) };
+  // With events, a session whose host no `workingDirectory` service tells is unverified.
+  const seq = options.runsOn === 'unverified' ? 1 : 0;
+  const sessions = { get: (id: string) => (id === 'sess' ? { id, seq } : undefined) };
   // A session that is not running: its persisted workspace, the default mode.
   const sessionPersistence = {
     stat: async (id: string) =>
@@ -119,7 +125,7 @@ function realHost(mode: Mode = 'workspace-write', options: HostOptions = {}) {
   ctx.provide('sandboxPolicy', policy);
   ctx.provide('sessions', sessions);
   ctx.provide('sessionPersistence', sessionPersistence);
-  if (options.remote === true)
+  if (options.runsOn === 'remote')
     ctx.provide('workingDirectory', { host: () => ({ id: 'box', cwd: workspaceRoot }) });
   const Backend = options.backend === 'local' ? LocalFileSystem : SandboxedFileSystem;
   const fs = new Backend(ctx, { cwd: workspace, diffBasisMaxBytes: 1 << 20 });
@@ -1393,7 +1399,7 @@ test('upload: the no-hard-link fallback copies exclusively and never removes a t
   assert.deepEqual(stray(dir, ['source', 'copy', 'taken', 'linked']), []);
 });
 
-test('a session on a remote execution host changes nothing here, in any sandbox mode', async () => {
+test('a session that runs remotely, or may, changes nothing here in any sandbox mode', async () => {
   const dir = join(workspace, 'remote');
   tree(dir);
   const file = join(dir, 'a.txt');
@@ -1401,8 +1407,13 @@ test('a session on a remote execution host changes nothing here, in any sandbox 
   writeFileSync(gone, 'G');
   const { restoreToken } = await (await remove(realHost().save, gone)).json();
   const before = readdirSync(dir, { recursive: true }).sort();
-  for (const mode of ['workspace-write', 'danger-full-access'] as const) {
-    const host = realHost(mode, { remote: true }).save;
+  for (const [mode, runsOn, status, error] of [
+    ['workspace-write', 'remote', 422, 'not possible here'],
+    ['danger-full-access', 'remote', 422, 'not possible here'],
+    ['workspace-write', 'unverified', 503, HOST_UNVERIFIED],
+    ['danger-full-access', 'unverified', 503, HOST_UNVERIFIED],
+  ] as const) {
+    const host = realHost(mode, { runsOn }).save;
     const answers = {
       save: await save(host, { path: file, content: 'x', force: true }),
       createFile: await create(host, { directory: dir, name: 'new.txt' }),
@@ -1415,8 +1426,8 @@ test('a session on a remote execution host changes nothing here, in any sandbox 
       upload: await upload(host, { directory: dir, name: 'up.txt' }, 'x'),
     };
     for (const [action, res] of Object.entries(answers)) {
-      assert.equal(res.status, 422, `${action} in ${mode}`);
-      assert.match((await res.json()).error, /not possible here/, action);
+      assert.equal(res.status, status, `${action}, ${runsOn} in ${mode}`);
+      assert.equal((await res.json()).error, error, action);
     }
     assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), before);
     assert.equal(readFileSync(file, 'utf8'), 'A');

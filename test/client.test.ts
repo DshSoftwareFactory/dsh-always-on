@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { failureStatus, failWith } from '../src/http.ts';
 
 const script = stripTypeScriptTypes(
   readFileSync(join(import.meta.dirname, '../src/client.ts'), 'utf8'),
@@ -67,7 +68,12 @@ const address = (path: string) => `dsh-resource://file/session/sess/${path}`;
 const TEXT = new TextEncoder().encode('one\n');
 
 /** The client on a Harness taking `{ path }` (absolute only), or strings when `legacy`. */
-function load({ legacy = false, files = {} as Record<string, string> } = {}) {
+function load({
+  legacy = false,
+  files = {} as Record<string, string>,
+  /** What the plugin's POST routes answer. */
+  answer = () => Response.json({ absolutePath: '/ws/renamed' }),
+} = {}) {
   const calls: unknown[] = [];
   const closed: string[] = [];
   const opened: string[] = [];
@@ -145,9 +151,7 @@ function load({ legacy = false, files = {} as Record<string, string> } = {}) {
     },
   };
   const fetch = async (_url: string, init: { method: string; body?: string }) =>
-    init.method === 'POST'
-      ? Response.json({ absolutePath: '/ws/renamed' })
-      : new Response(null, { status: 404 });
+    init.method === 'POST' ? answer() : new Response(null, { status: 404 });
   new Function('window', 'document', 'fetch', script)(window, document, fetch);
 
   /** Mount an editor tab and let it read its file; returns its next render. */
@@ -266,4 +270,15 @@ test('a tab address on a remote execution host is not taken for the same path he
   );
   assert.equal(await client.renameFolder('/ws/folder'), undefined);
   assert.deepEqual(client.closed, ['local']);
+});
+
+test('a host the Harness cannot verify is named, a 503 from a proxy is not taken for it', async () => {
+  const code = 'workspace-file/host-unavailable';
+  const refused = () => failWith({}, 'failed')(failureStatus({ code }));
+  assert.equal(
+    await load({ answer: refused }).renameFolder('/ws/folder'),
+    'mutation.hostUnverified',
+  );
+  const proxy = () => new Response('<h1>503</h1>', { status: 503 });
+  assert.equal(await load({ answer: proxy }).renameFolder('/ws/folder'), 'create.failed');
 });

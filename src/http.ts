@@ -21,12 +21,16 @@ export function json(status: number, body: unknown): Response {
 /** Answers `{ error }` with an explicit message, or the route's default for the status. */
 export type Fail = (status: number, message?: string) => Response;
 
+/** The `error` of a 503, which the client matches on: a proxy in front of the Harness answers 503 too. */
+export const HOST_UNVERIFIED = 'session host not verified';
+
 /**
  * A route's `fail`: `{ error }` with the given message, else the route's
- * message for that status, else `fallback`.
+ * message for that status, else `fallback`. A 503 means the same everywhere.
  */
 export function failWith(messages: Record<number, string>, fallback: string): Fail {
-  return (status, message) => json(status, { error: message ?? messages[status] ?? fallback });
+  const all: Record<number, string> = { 503: HOST_UNVERIFIED, ...messages };
+  return (status, message) => json(status, { error: message ?? all[status] ?? fallback });
 }
 
 /** The request body as a JSON object, or the 400 to answer with. */
@@ -103,6 +107,8 @@ export function failureStatus(error: unknown): number {
     return 403;
   // The file is on a remote execution host: like a path with no verified Host path.
   if (code === 'workspace-file/host-not-authorized') return 422;
+  // The Harness cannot tell where the session runs, so it may be remote: refused, but it may pass.
+  if (code === 'workspace-file/host-unavailable') return 503;
   return 500;
 }
 
