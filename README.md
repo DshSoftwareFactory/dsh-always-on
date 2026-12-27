@@ -174,7 +174,7 @@ Found a security problem? Please [open an issue](https://github.com/louisremi/ds
 
 ## Limitations
 
-- Needs DSH ≥ `0.2.3-alpha.4`, which moved `nativeOpen` to the `workspace-files` row and refuses it on `session-controller` (so 0.8.0 and earlier stop DSH ≥ `0.2.3-alpha.4` from starting; with an older DSH, stay on 0.8.0). It depends on the stock `sidebar-right`, `deliverables`, `sidebar-documentpreview` and `context-menu` plugins' slot names and public API, and on the `workspace-files` and `open-in-app` row ids it patches.
+- Needs DSH ≥ `0.2.3-alpha.4`, which moved `nativeOpen` to the `workspace-files` row and refuses it on `session-controller` (so 0.8.0 and earlier stop DSH ≥ `0.2.3-alpha.4` from starting; with an older DSH, stay on 0.8.0). With DSH ≥ `0.4.0-alpha.2`, which changed the `workspaceFiles` API, 0.9.0 and earlier cannot open or save files in the editor, nor download from file cards. It depends on the stock `sidebar-right`, `deliverables`, `sidebar-documentpreview` and `context-menu` plugins' slot names and public API, and on the `workspace-files` and `open-in-app` row ids it patches.
 - Not meant for a Harness running on your own desktop: it switches native opening off for the whole profile (`DSH_ALWAYS_ON=0` or switching off the package turns it back on).
 - The stock client still asks for the removed `open-in-app` app list on page load, so the browser console shows one harmless 404.
 - Renaming, deleting and restoring **folders** need GNU coreutils `mv` ≥ 9.0 on the Harness host (as in the Docker images). Elsewhere (Alpine/BusyBox, macOS, Windows) they are refused with a message; files still work. See [#24](https://github.com/louisremi/dsh-always-on/issues/24).
@@ -192,7 +192,7 @@ The source is TypeScript; `npm run build` compiles it to `dist/` (it also runs a
 npm ci
 npm run check      # TypeScript typecheck of src, tests and e2e
 npm run build      # compile src/ to dist/
-npm test           # host route tests, incl. the real Harness fs + sandbox stack (no browser needed)
+npm test           # host route tests, incl. the real Harness fs + sandbox stack, and client tests (no browser needed)
 npm run test:e2e   # opt-in: real headless Chromium + real Monaco from the CDN (builds first)
 ```
 

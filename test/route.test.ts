@@ -18,6 +18,7 @@ import {
   handleDownload,
   registerDownloadRoute,
 } from '../src/download-route.ts';
+import { fakeWorkspaceFiles } from './fake-workspace-files.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'dlf-'));
 const big = join(dir, 'big file é.bin');
@@ -31,8 +32,8 @@ function denied() {
   return Object.assign(new Error('denied'), { code: 'FS_SANDBOX_DENIED' });
 }
 
-/** A fake Host context backed by the real filesystem. */
-function fakeCtx(): DownloadContext {
+/** A fake Host context backed by the real filesystem; `legacy`: DSH before 0.4.0-alpha.2. */
+function fakeCtx({ legacy = false } = {}): DownloadContext {
   return {
     fs: {
       processPathFromHostPath: (p: string) => (p.startsWith('/etc/') ? undefined : p),
@@ -68,11 +69,7 @@ function fakeCtx(): DownloadContext {
         };
       },
     },
-    workspaceFiles: {
-      async stat(_scope: unknown, path: string) {
-        return { absolutePath: join(dir, path) };
-      },
-    },
+    workspaceFiles: fakeWorkspaceFiles({ root: dir, sessions: ['s'], legacy }),
     workspaceChanges: {
       summary: (_id: string, seq: number) =>
         seq === 1 ? { cwd: dir, files: [{ path: 'big file é.bin' }] } : undefined,
@@ -109,10 +106,15 @@ test('HEAD returns headers and no body', async () => {
 });
 
 test('present and changes coordinates resolve the file server-side', async () => {
-  for (const source of ['present', 'changes']) {
-    const res = await get(fakeCtx(), q({ source, sessionId: 's', seq: '1', index: '0' }));
-    assert.equal(res.status, 200, source);
-    assert.equal((await res.arrayBuffer()).byteLength, bigBytes.length);
+  for (const legacy of [false, true]) {
+    for (const source of ['present', 'changes']) {
+      const at = { source, seq: '1', index: '0' };
+      const res = await get(fakeCtx({ legacy }), q({ ...at, sessionId: 's' }));
+      assert.equal(res.status, 200, `${source} legacy=${legacy}`);
+      assert.equal((await res.arrayBuffer()).byteLength, bigBytes.length);
+      const unknown = await get(fakeCtx({ legacy }), q({ ...at, sessionId: 'gone' }));
+      assert.equal(unknown.status, 404, `${source} legacy=${legacy}, unknown session`);
+    }
   }
 });
 

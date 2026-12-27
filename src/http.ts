@@ -96,6 +96,7 @@ export function failureStatus(error: unknown): number {
   if (
     code === 'workspace-file/not-regular-file' ||
     code === 'workspace-file/outside-workspace' ||
+    code === 'workspace-file/host-not-authorized' ||
     code === 'FS_NOT_REGULAR_FILE' ||
     code === 'FS_PERMISSION_DENIED' ||
     code === 'FS_SANDBOX_DENIED'

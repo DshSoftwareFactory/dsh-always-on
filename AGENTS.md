@@ -11,7 +11,7 @@ npm ci
 npm run check      # typecheck src, tests and e2e (no emit)
 npm run build      # compile src/ to dist/
 npm run lint       # biome check
-npm test           # host route unit tests (no browser needed)
+npm test           # host route and client unit tests (no browser needed)
 npm run test:e2e   # opt-in: real headless Chromium + real Monaco from the CDN
 ```
 

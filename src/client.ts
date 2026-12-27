@@ -1217,16 +1217,19 @@ span:has(+[data-presented-files-row]){display:none}
     }
 
     /**
-     * Open sidebar tabs (preview or editor) showing a Host file, or any file
-     * under a Host folder (`folder: true`). Tab addresses hold an absolute path
-     * or one relative to the session's workspace: with the workspace root
-     * (`cwd`) known it is joined to it; without it, a relative path whose
-     * suffix fits is resolved by the Host (`workspaceFiles.stat`), so `a.txt`
-     * never matches `/ws/sub/a.txt`. When the Host cannot answer (an older
-     * Harness without that call, or a failed call), the tab counts as shown:
-     * a dirty tab then blocks the rename or delete instead of losing its edits.
+     * Open sidebar tabs (preview or editor) `showing` a Host file, or any file
+     * under a Host folder (`folder: true`), and those that may be: `unplaced`.
+     * Tab addresses hold an absolute path or one relative to the session's
+     * workspace: with the workspace root (`cwd`) known it is joined to it;
+     * without it, a relative path whose suffix fits is resolved by the Host
+     * (`workspaceFiles.stat`), so `a.txt` never matches `/ws/sub/a.txt`. A path
+     * the Host finds no file at matches nothing. When the Host cannot tell
+     * (DSH >= 0.4.0-alpha.2 takes absolute paths only, or the call is missing
+     * or failed), the tab is `unplaced`: its unsaved edits must block a rename
+     * or delete rather than get lost, but it may be unrelated, so it is not to
+     * be closed.
      */
-    async function tabsShowing(
+    async function locateTabs(
       sidebarRight: SidebarRight,
       remote: { workspaceFiles: RemoteWorkspaceFiles },
       sessionId: string,
@@ -1237,32 +1240,40 @@ span:has(+[data-presented-files-row]){display:none}
       try {
         tabs = sidebarRight.tabsIn?.(sessionId) ?? [];
       } catch {
-        return [];
+        return { showing: [], unplaced: [] };
       }
-      const covers = (path: string) =>
+      type Place = 'showing' | 'unplaced' | 'elsewhere';
+      const placeOf = (path: string): Place =>
         path === absolutePath ||
-        (options.folder === true && path.startsWith(`${absolutePath.replace(/\/+$/, '')}/`));
-      const shows = async (path: string) => {
-        if (path.startsWith('/')) return covers(path);
-        if (options.cwd !== undefined) return covers(resolveWorkspacePath(options.cwd, path));
-        if (options.folder !== true && !absolutePath.endsWith(`/${path}`)) return false;
-        // Unresolvable: assume it is in, so unsaved edits block rather than get lost.
+        (options.folder === true && path.startsWith(`${absolutePath.replace(/\/+$/, '')}/`))
+          ? 'showing'
+          : 'elsewhere';
+      const place = async (path: string): Promise<Place> => {
+        if (path.startsWith('/')) return placeOf(path);
+        if (options.cwd !== undefined) return placeOf(resolveWorkspacePath(options.cwd, path));
+        if (options.folder !== true && !absolutePath.endsWith(`/${path}`)) return 'elsewhere';
         const stat = remote.workspaceFiles.stat;
-        if (typeof stat !== 'function') return true;
+        if (typeof stat !== 'function') return 'unplaced';
         try {
-          const result = await stat.call(remote.workspaceFiles, sessionId, path);
-          return result.ok && covers(result.value.absolutePath);
+          const result = await withFileArgument(path, (file) =>
+            stat.call(remote.workspaceFiles, sessionId, file),
+          );
+          if (result.ok) return placeOf(result.value.absolutePath);
+          return result.error?.code === 'workspace-file/not-found' ? 'elsewhere' : 'unplaced';
         } catch {
-          return true;
+          return 'unplaced';
         }
       };
-      const matches = await Promise.all(
+      const places = await Promise.all(
         tabs.map((tab) => {
           const path = parseFileAddress(tab.contentId)?.path;
-          return path === undefined ? false : shows(path);
+          return path === undefined ? 'elsewhere' : place(path);
         }),
       );
-      return tabs.filter((_tab, i) => matches[i]);
+      return {
+        showing: tabs.filter((_tab, i) => places[i] === 'showing'),
+        unplaced: tabs.filter((_tab, i) => places[i] === 'unplaced'),
+      };
     }
 
     /** Close the given tabs; best effort (a newer Harness may lack closeIn). */
@@ -1430,14 +1441,19 @@ span:has(+[data-presented-files-row]){display:none}
         };
       }, [action, kind, absolutePath]);
       const onClose = () => entryUi.set({ dialog: undefined });
-      /** Open tabs of the entry, and the error key when one holds unsaved edits. */
+      /** Open tabs of the entry, and the error key when one that is or may be holds unsaved edits. */
       const entryTabs = async () => {
-        const tabs = await tabsShowing(sidebarRight, remote, sessionId, absolutePath, {
-          cwd,
-          folder: kind === 'folder',
-        });
-        const dirty = tabs.some((tab) => dirtyTabs.ids.has(dirtyKey(sessionId, tab.id)));
-        return { tabs, blocked: dirty ? spec.dirty : undefined };
+        const { showing, unplaced } = await locateTabs(
+          sidebarRight,
+          remote,
+          sessionId,
+          absolutePath,
+          { cwd, folder: kind === 'folder' },
+        );
+        const dirty = [...showing, ...unplaced].some((tab) =>
+          dirtyTabs.ids.has(dirtyKey(sessionId, tab.id)),
+        );
+        return { tabs: showing, blocked: dirty ? spec.dirty : undefined };
       };
       if (action === 'rename') {
         return h(NameDialog, {
@@ -2115,16 +2131,33 @@ span:has(+[data-presented-files-row]){display:none}
       failed: 'editor.loadError',
     };
 
+    /** How `workspaceFiles` calls name a file: `{ path }` since DSH 0.4.0-alpha.2, a string before. */
+    type FileArgument = { path: string } | string;
+    type RemoteFailure = { ok: false; error?: { code?: string } };
+
+    /**
+     * Make a `workspaceFiles` call with the file argument this Harness takes:
+     * `{ path }` first, then the string if the Host refuses that shape. It
+     * checks arguments before running the call, so nothing runs twice.
+     */
+    async function withFileArgument<T extends { ok: true } | RemoteFailure>(
+      path: string,
+      call: (file: FileArgument) => Promise<T>,
+    ): Promise<T> {
+      const result = await call({ path });
+      return !result.ok && result.error?.code === 'gateway/input-invalid' ? call(path) : result;
+    }
+
     interface RemoteWorkspaceFiles {
       /** Absolute path of a workspace file; optional on older Harnesses. */
       stat?(
         sessionId: string,
-        path: string,
+        file: FileArgument,
         signal?: AbortSignal,
-      ): Promise<{ ok: true; value: { absolutePath: string } } | { ok: false }>;
+      ): Promise<{ ok: true; value: { absolutePath: string } } | RemoteFailure>;
       readBytes(
         sessionId: string,
-        path: string,
+        file: FileArgument,
         options: { range?: { offset: number; length: number } },
         signal?: AbortSignal,
       ): Promise<
@@ -2138,7 +2171,7 @@ span:has(+[data-presented-files-row]){display:none}
               absolutePath?: string;
             };
           }
-        | { ok: false; error?: { code?: string } }
+        | RemoteFailure
       >;
     }
 
@@ -2178,11 +2211,13 @@ span:has(+[data-presented-files-row]){display:none}
     ): Promise<LoadedFile> {
       let result: Awaited<ReturnType<RemoteWorkspaceFiles['readBytes']>>;
       try {
-        result = await remote.workspaceFiles.readBytes(
-          sessionId,
-          path,
-          { range: { offset: 0, length: MAX_EDIT_BYTES + 1 } },
-          signal,
+        result = await withFileArgument(path, (file) =>
+          remote.workspaceFiles.readBytes(
+            sessionId,
+            file,
+            { range: { offset: 0, length: MAX_EDIT_BYTES + 1 } },
+            signal,
+          ),
         );
       } catch {
         return { reason: 'failed' };

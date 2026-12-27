@@ -90,9 +90,11 @@ const hostCtx: SaveContext = {
     }),
   },
   workspaceFiles: {
-    stat: async (scope, path) => ({
-      absolutePath: path.startsWith('/') ? path : join(scope.workspaceRoot, path),
-    }),
+    scopeOf: async (sessionId) => ({ sessionId, roots: [{ rootDir: dir }] }),
+    stat: async (_scope, file) => {
+      assert.ok(typeof file === 'object' && file.path.startsWith('/'), 'absolute { path }');
+      return { absolutePath: file.path };
+    },
   },
 };
 
@@ -106,16 +108,22 @@ window.__menus=[];window.__tabsOpened=[];window.__sessionsOpened=[];window.__wor
 <script>
 const params=new URLSearchParams(location.search);
 const t=(k,v)=>k+(v?JSON.stringify(v):'');
+// How the Host takes a file: {path}, absolute (DSH >= 0.4.0-alpha.2), or with ?legacy=1 a string.
+const refusal=(file)=>{
+  if(typeof file!==(params.get('legacy')?'string':'object'))return 'gateway/input-invalid';
+  if(typeof file==='object'&&!file.path.startsWith('/'))return 'gateway/bad-request';
+};
+const onFile=(run)=>async(sessionId,file)=>{(window.__remoteCalls=window.__remoteCalls||[]).push(typeof file);const code=refusal(file);return code?{ok:false,error:{code}}:run(typeof file==='object'?file.path:file);};
 const ctx={effect:(f)=>f(),locale:{register:()=>()=>{},bind:()=>t},
  sidebarRight:{openResource:(a,o)=>window.__opened.push([a,o]),mounted:{getSnapshot:()=>window.__mounted},openTab:(k)=>{window.__tabsOpened.push(k)},registerCloseHandler:(k,f)=>{window.__closeHandlers[k]=f;return()=>{}},
   tabsIn:()=>window.__tabs||[],closeIn:(s,id)=>{(window.__closed=window.__closed||[]).push(id);}},
  sidebarRightTabs:{register:(d)=>{window.__tabTypes.push(d);return()=>{}}},
  theme:{getTheme:()=>({active:{colorScheme:params.get('dark')?'dark':'light'}})},
  on:()=>()=>{},
- remote:{workspaceFiles:{stat:params.get('nostat')?undefined:async(sessionId,path)=>({ok:true,value:{absolutePath:path.startsWith('/')?path:window.__ws+'/'+path}}),readBytes:async(sessionId,path)=>{
+ remote:{workspaceFiles:{stat:params.get('nostat')?undefined:onFile(async(path)=>({ok:true,value:{absolutePath:path.startsWith('/')?path:window.__ws+'/'+path}})),readBytes:onFile(async(path)=>{
    const r=await fetch('/fs/read?path='+encodeURIComponent(path)); if(r.status===404) return {ok:false,error:{code:'workspace-file/not-found'}};
    const j=await r.json(); const bin=atob(j.b64); const data=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++)data[i]=bin.charCodeAt(i);
-   return {ok:true,value:{data,eof:true,bytes:data.length,version:j.version,absolutePath:path}};}}},
+   return {ok:true,value:{data,eof:true,bytes:data.length,version:j.version,absolutePath:path}};})}},
  slots:{inject:(n,f)=>{const r=f();if(r&&typeof r.next==='function')for(const _ of r);},register:(o,c)=>{window.__regs.push([o,c]);}},
  contextMenus:{register:(c)=>{window.__menus.push(c);return()=>{}}},
  sessions:{list:{getSnapshot:()=>({byId:{sess:params.get('nocwd')?{}:{cwd:window.__ws},old:{updatedAt:1},new:{updatedAt:9},sub:{updatedAt:99,origin:'subagent'},gone:{updatedAt:50}}})}},
@@ -423,6 +431,26 @@ await check(
     assert.deepEqual(csp, [], 'no CSP violations');
   },
 );
+
+for (const [api, fileName, extra, calls] of [
+  ['{ path }', 'api-new.txt', '', ['object']],
+  ['string (DSH < 0.4.0-alpha.2)', 'api-legacy.txt', '&legacy=1', ['object', 'string']],
+] as const) {
+  await check(`the editor reads and saves with the ${api} workspaceFiles API`, async (page) => {
+    const f = join(dir, fileName);
+    writeFileSync(f, 'one');
+    await open(page, f, `&cdn=0${extra}`);
+    await page.waitForSelector('textarea.dlf-ed-text');
+    assert.equal(await page.inputValue('textarea.dlf-ed-text'), 'one');
+    assert.deepEqual(await page.evaluate(() => (window as any).__remoteCalls), calls);
+    await page.fill('textarea.dlf-ed-text', 'two');
+    await page.click('.dlf-ed-bar .dlf-ed-btn');
+    await page.waitForFunction(() =>
+      /editor\.saved/.test(document.querySelector('.dlf-ed-status')?.textContent ?? ''),
+    );
+    assert.equal(readFileSync(f, 'utf8'), 'two');
+  });
+}
 
 await check('Save button saves; second edit after save uses the fresh version', async (page) => {
   const f = join(dir, 'twice.txt');
@@ -1024,15 +1052,18 @@ await check(
   },
 );
 
-await check(
-  'Folder delete: a dirty tab the Host cannot place blocks it (fails closed)',
-  async (page) => {
-    const d = join(dir, 'unplaced');
+for (const [why, folder, extra] of [
+  ['has no stat', 'unplaced-no-stat', '&nostat=1'],
+  ['takes absolute paths only', 'unplaced-absolute-only', ''],
+] as const) {
+  const title = `Folder delete: a dirty tab blocks it when the Host ${why} (fails closed)`;
+  await check(title, async (page) => {
+    const d = join(dir, folder);
     mkdirSync(d, { recursive: true });
     writeFileSync(join(d, 'c.txt'), 'cc');
-    // No workspace root on the client and no stat on the Host: the relative
-    // tab path cannot be resolved, so it must count as inside.
-    await page.goto(`${base}/?what=actions&nocwd=1&nostat=1&abs=${encodeURIComponent(d)}`);
+    // No workspace root on the client and no answer from the Host: the
+    // relative tab path cannot be resolved, so its unsaved edits must block.
+    await page.goto(`${base}/?what=actions&nocwd=1${extra}&abs=${encodeURIComponent(d)}`);
     await page.evaluate((a: string) => {
       (window as any).__tabs = [{ id: 'tab1', kind: 'dlf-editor', contentId: a }];
     }, fileAddr('elsewhere/c.txt'));
@@ -1068,8 +1099,37 @@ await check(
       ),
     );
     assert.equal(readFileSync(join(d, 'c.txt'), 'utf8'), 'cc');
-  },
-);
+  });
+}
+
+await check('Folder rename: a clean tab the Host cannot place is left alone', async (page) => {
+  const d = join(dir, 'unplaced-clean');
+  mkdirSync(d);
+  await page.goto(`${base}/?what=actions&nocwd=1&abs=${encodeURIComponent(d)}`);
+  await page.evaluate((a: string) => {
+    (window as any).__tabs = [{ id: 'other', kind: 'text', contentId: a }];
+  }, fileAddr('elsewhere/c.txt'));
+  await menuRun(page, 'directory', d, 'rename');
+  await page.fill('[data-dlf-dialog] input', 'unplaced-renamed');
+  await page.press('[data-dlf-dialog] input', 'Enter');
+  await page.waitForFunction(() => !document.querySelector('[data-dlf-dialog]'));
+  assert.ok(statSync(join(dir, 'unplaced-renamed')).isDirectory());
+  assert.deepEqual(await page.evaluate(() => (window as any).__closed ?? []), []);
+  assert.deepEqual(await page.evaluate(() => (window as any).__opened), []);
+});
+
+await check('Folder delete: an older Host places a relative tab outside it', async (page) => {
+  const d = join(dir, 'placed');
+  mkdirSync(d);
+  await page.goto(`${base}/?what=actions&nocwd=1&legacy=1&abs=${encodeURIComponent(d)}`);
+  await page.evaluate((a: string) => {
+    (window as any).__tabs = [{ id: 'other', kind: 'text', contentId: a }];
+  }, fileAddr('elsewhere/c.txt'));
+  await menuRun(page, 'directory', d, 'delete');
+  await page.click('[data-dlf-dialog] button[type=submit]');
+  await page.waitForSelector('[data-dlf-toast=deleted]');
+  assert.deepEqual(await page.evaluate(() => (window as any).__closed ?? []), []);
+});
 
 await check('Folder delete: a folder holding a writable root says why', async (page) => {
   const d = join(dir, 'holds-root');

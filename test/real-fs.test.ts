@@ -6,6 +6,9 @@
  * them, over a temporary directory. These pin what the fakes in
  * route.test.ts / save.test.ts can only assume: that the plugin really cannot
  * write outside a session's sandbox, through a symlink, or in read-only mode.
+ * The installed packages have the `workspaceFiles` API of DSH >= 0.4.0-alpha.2;
+ * the earlier one, which src/session-file.ts also speaks, is only faked
+ * (fake-workspace-files.ts).
  */
 import assert from 'node:assert/strict';
 import {
@@ -50,6 +53,7 @@ import { canonicalPath, landedInside, mayWrite } from '../src/fence.ts';
 import { FOLDER_LIMITS, handleDownloadFolder, handleFolderSummary } from '../src/folder-route.ts';
 import { undoMkdir } from '../src/paths.ts';
 import { handleSave } from '../src/save-route.ts';
+import { statSessionFile } from '../src/session-file.ts';
 import { purgeTrash, slotName, slotTime, trashRelation, trashRootFor } from '../src/trash.ts';
 import {
   copyNoReplace,
@@ -103,8 +107,16 @@ function realHost(mode: Mode = 'workspace-write', options: HostOptions = {}) {
       sessionId: session.id,
     }),
   };
+  const sessions = { get: (id: string) => (id === 'sess' ? { id, seq: 0 } : undefined) };
+  // A session that is not running: its persisted workspace, the default mode.
+  const sessionPersistence = {
+    stat: async (id: string) =>
+      id === 'cold' ? { header: { cwd: workspace }, eventCount: 0 } : undefined,
+  };
   const ctx = new Context();
   ctx.provide('sandboxPolicy', policy);
+  ctx.provide('sessions', sessions);
+  ctx.provide('sessionPersistence', sessionPersistence);
   const Backend = options.backend === 'local' ? LocalFileSystem : SandboxedFileSystem;
   const fs = new Backend(ctx, { cwd: workspace, diffBasisMaxBytes: 1 << 20 });
   const workspaceFiles = new WorkspaceFiles(ctx, {
@@ -126,15 +138,8 @@ function realHost(mode: Mode = 'workspace-write', options: HostOptions = {}) {
     fs: fs as unknown as SaveContext['fs'],
     sandboxPolicy: policy,
     workspaceFiles: workspaceFiles as unknown as SaveContext['workspaceFiles'],
-    sessions: { get: (id) => (id === 'sess' ? { id } : undefined) },
-    // A session that is not running: its persisted workspace, the default mode.
-    get: (name) =>
-      name === 'sessionPersistence'
-        ? {
-            stat: async (id: string) =>
-              id === 'cold' ? { header: { cwd: workspace } } : undefined,
-          }
-        : undefined,
+    sessions,
+    get: (name) => (name === 'sessionPersistence' ? sessionPersistence : undefined),
   };
   const download: DownloadContext = {
     fs: fs as unknown as DownloadContext['fs'],
@@ -150,9 +155,11 @@ function realHost(mode: Mode = 'workspace-write', options: HostOptions = {}) {
   return { save, download, workspaceFiles: save.workspaceFiles };
 }
 
-const scope = { sessionId: 'sess', workspaceRoot: workspace };
-const versionOf = async (path: string) =>
-  (await realHost().workspaceFiles.stat(scope, path, AbortSignal.timeout(5000))).version;
+const versionOf = async (path: string) => {
+  const signal = AbortSignal.timeout(5000);
+  const at = { sessionId: 'sess', root: workspace, path };
+  return (await statSessionFile(realHost().workspaceFiles, at, signal)).version;
+};
 
 const save = (ctx: SaveContext, body: Record<string, unknown>) =>
   handleSave(
@@ -162,12 +169,54 @@ const save = (ctx: SaveContext, body: Record<string, unknown>) =>
       body: JSON.stringify({ sessionId: 'sess', ...body }),
     }),
   );
+const downloadPresented = (ctx: DownloadContext, sessionId: string) =>
+  handleDownload(
+    ctx,
+    new Request(`http://x/api/download.file?source=present&sessionId=${sessionId}&seq=1&index=0`),
+  );
 const download = (ctx: DownloadContext, path: string) =>
   handleDownload(ctx, new Request(`http://x/api/download.file?path=${encodeURIComponent(path)}`));
 
 /** Files in a directory other than the expected ones: leftovers of a non-atomic write. */
 const stray = (dir: string, expected: string[]) =>
   readdirSync(dir).filter((name) => !expected.includes(name));
+
+test('a presented file downloads from its session, running or not', async () => {
+  mkdirSync(join(workspace, 'out'));
+  writeFileSync(join(workspace, 'out', 'presented.txt'), 'presented\n');
+  const { download: ctx } = realHost();
+  ctx.sessionQuery.readEvent = async () => ({
+    target: { type: 'deliverables/presented', data: { files: [{ path: 'out/presented.txt' }] } },
+    session: { cwd: workspace },
+  });
+  for (const id of ['sess', 'cold']) {
+    const res = await downloadPresented(ctx, id);
+    assert.equal(res.status, 200, id);
+    assert.equal(await res.text(), 'presented\n');
+  }
+  assert.equal((await downloadPresented(ctx, 'gone')).status, 404);
+  rmSync(join(workspace, 'out'), { recursive: true });
+});
+
+test('`link/../file` names the file next to the link target, for saves and downloads', async () => {
+  const at = join(workspace, 'dotdot');
+  mkdirSync(join(at, 'target', 'deep'), { recursive: true });
+  writeFileSync(join(at, 'a.txt'), 'beside the link\n');
+  writeFileSync(join(at, 'target', 'a.txt'), 'beside the target\n');
+  symlinkSync(join('target', 'deep'), join(at, 'link'));
+  const path = 'dotdot/link/../a.txt';
+  const host = realHost();
+  host.download.sessionQuery.readEvent = async () => ({
+    target: { type: 'deliverables/presented', data: { files: [{ path }] } },
+    session: { cwd: workspace },
+  });
+  const res = await downloadPresented(host.download, 'sess');
+  assert.equal(await res.text(), 'beside the target\n');
+  assert.equal((await save(host.save, { path, content: 'saved\n', force: true })).status, 200);
+  assert.equal(readFileSync(join(at, 'target', 'a.txt'), 'utf8'), 'saved\n');
+  assert.equal(readFileSync(join(at, 'a.txt'), 'utf8'), 'beside the link\n');
+  rmSync(at, { recursive: true });
+});
 
 test('a version-checked save writes atomically and returns the real new version', async () => {
   const file = join(workspace, 'a.txt');

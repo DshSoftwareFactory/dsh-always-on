@@ -13,6 +13,7 @@ import type {
   WriteIntent,
 } from '../src/context.ts';
 import { handleSave, MAX_SAVE_BYTES, registerSaveRoute } from '../src/save-route.ts';
+import { fakeWorkspaceFiles } from './fake-workspace-files.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'dlf-save-'));
 mkdirSync(join(dir, 'sub'));
@@ -38,12 +39,15 @@ type FakeSaveCtx = SaveContext & { writes: Write[] };
 function fakeCtx({
   mode = 'workspace-write',
   live = true,
+  legacy = false,
 }: {
   mode?: string;
   live?: boolean;
+  legacy?: boolean;
 } = {}): FakeSaveCtx {
   const writes: Write[] = [];
   const session: LiveSession = { id: 'sess' };
+  const files = fakeWorkspaceFiles({ root: dir, sessions: ['sess', 'cold'], legacy });
   return {
     writes,
     fs: {
@@ -92,9 +96,11 @@ function fakeCtx({
       }),
     },
     workspaceFiles: {
-      async stat(scope, path) {
-        if (path.includes('outside')) return { absolutePath: join(tmpdir(), 'dlf-outside.txt') };
-        return { absolutePath: path.startsWith('/') ? path : join(scope.workspaceRoot, path) };
+      ...files,
+      async stat(scope, file, signal) {
+        const found = await files.stat(scope, file, signal);
+        const outside = found.absolutePath.includes('outside');
+        return outside ? { absolutePath: join(tmpdir(), 'dlf-outside.txt') } : found;
       },
     },
   };
@@ -133,6 +139,38 @@ test('saves with the version it read and returns the new version', async () => {
   assert.equal(readFileSync(file, 'utf8'), 'two\n');
   assert.deepEqual(ctx.writes[0].intent, { kind: 'replaceIfVersion', version: before });
   assert.equal(ctx.writes[0].policy.mode, 'workspace-write');
+});
+
+test('saves through either workspaceFiles API, by relative or absolute path', async () => {
+  for (const legacy of [false, true]) {
+    for (const path of ['api.txt', join(dir, 'api.txt')]) {
+      const file = fresh('api.txt');
+      const res = await post(fakeCtx({ legacy }), {
+        sessionId: 'sess',
+        path,
+        content: 'two\n',
+        expectedVersion: versionOf(file),
+      });
+      assert.equal(res.status, 200, `legacy=${legacy} ${path}`);
+      assert.equal(readFileSync(file, 'utf8'), 'two\n');
+    }
+  }
+});
+
+test('a file on an execution host the plugin cannot reach is refused, not saved here', async () => {
+  const file = fresh('remote.txt');
+  const ctx = fakeCtx();
+  ctx.workspaceFiles.stat = async () => {
+    throw coded('workspace-file/host-not-authorized');
+  };
+  const res = await post(ctx, {
+    sessionId: 'sess',
+    path: 'remote.txt',
+    content: 'x',
+    force: true,
+  });
+  assert.equal(res.status, 403);
+  assert.equal(readFileSync(file, 'utf8'), 'one\n');
 });
 
 test('stale version is a 409 and leaves the file untouched; force overwrites', async () => {
