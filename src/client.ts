@@ -2199,8 +2199,7 @@ span:has(+[data-presented-files-row]){display:none}
       | { reason?: undefined; text: string; eol: string; version: string; absolutePath?: string }
       | { reason: LoadError };
     type SaveState =
-      | { state: 'idle' | 'saving' | 'saved' | 'conflict' }
-      | { state: 'error'; key: string };
+      { state: 'idle' | 'saving' | 'saved' | 'conflict' } | { state: 'error'; key: string };
 
     /** Read the whole file as bytes (not lines) so line endings and the trailing newline survive a save. */
     async function readFile(
