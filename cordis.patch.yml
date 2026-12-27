@@ -8,7 +8,7 @@
 
 - insert:
     - id: dsh-always-on
-      name: "@louisremi/dsh-always-on"
+      name: "@dsh-software-factory/dsh-always-on"
       disabled: !!js "process.env.DSH_ALWAYS_ON === '0'"
       config:
         # The editor loads Monaco from cdn.jsdelivr.net unless

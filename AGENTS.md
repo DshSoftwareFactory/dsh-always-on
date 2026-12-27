@@ -23,7 +23,7 @@ These repo conventions are read by the Matt Pocock engineering skills (`/triage`
 
 ### Issue tracker
 
-Issues and specs live as GitHub issues on `louisremi/dsh-always-on`; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues and specs live as GitHub issues on `DshSoftwareFactory/dsh-always-on`; use the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
