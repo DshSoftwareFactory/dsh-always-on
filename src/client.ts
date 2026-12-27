@@ -1222,14 +1222,14 @@ span:has(+[data-presented-files-row]){display:none}
      * Tab addresses hold an absolute path or one relative to the session's
      * workspace: with the workspace root (`cwd`) known it is joined to it;
      * without it, a relative path whose suffix fits is resolved by the Host
-     * (`workspaceFiles.stat`), so `a.txt`
-     * never matches `/ws/sub/a.txt`. A path the Host finds no file at matches
-     * nothing. When it cannot answer (an older Harness without that call, one
-     * that takes absolute paths only, or any other failed call), the tab is
-     * `unplaced`: its unsaved edits must block a rename or delete rather than
-     * get lost, but it may be unrelated, so it is not to be closed.
+     * (`workspaceFiles.stat`), so `a.txt` never matches `/ws/sub/a.txt`. A path
+     * the Host finds no file at matches nothing. When the Host cannot tell
+     * (DSH >= 0.4.0-alpha.2 takes absolute paths only, or the call is missing
+     * or failed), the tab is `unplaced`: its unsaved edits must block a rename
+     * or delete rather than get lost, but it may be unrelated, so it is not to
+     * be closed.
      */
-    async function tabsShowing(
+    async function locateTabs(
       sidebarRight: SidebarRight,
       remote: { workspaceFiles: RemoteWorkspaceFiles },
       sessionId: string,
@@ -1443,7 +1443,7 @@ span:has(+[data-presented-files-row]){display:none}
       const onClose = () => entryUi.set({ dialog: undefined });
       /** Open tabs of the entry, and the error key when one that is or may be holds unsaved edits. */
       const entryTabs = async () => {
-        const { showing, unplaced } = await tabsShowing(
+        const { showing, unplaced } = await locateTabs(
           sidebarRight,
           remote,
           sessionId,

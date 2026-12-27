@@ -33,7 +33,7 @@ function denied() {
 }
 
 /** A fake Host context backed by the real filesystem; `legacy`: DSH before 0.4.0-alpha.2. */
-function fakeCtx(legacy = false): DownloadContext {
+function fakeCtx({ legacy = false } = {}): DownloadContext {
   return {
     fs: {
       processPathFromHostPath: (p: string) => (p.startsWith('/etc/') ? undefined : p),
@@ -109,10 +109,10 @@ test('present and changes coordinates resolve the file server-side', async () =>
   for (const legacy of [false, true]) {
     for (const source of ['present', 'changes']) {
       const at = { source, seq: '1', index: '0' };
-      const res = await get(fakeCtx(legacy), q({ ...at, sessionId: 's' }));
+      const res = await get(fakeCtx({ legacy }), q({ ...at, sessionId: 's' }));
       assert.equal(res.status, 200, `${source} legacy=${legacy}`);
       assert.equal((await res.arrayBuffer()).byteLength, bigBytes.length);
-      const unknown = await get(fakeCtx(legacy), q({ ...at, sessionId: 'gone' }));
+      const unknown = await get(fakeCtx({ legacy }), q({ ...at, sessionId: 'gone' }));
       assert.equal(unknown.status, 404, `${source} legacy=${legacy}, unknown session`);
     }
   }

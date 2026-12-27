@@ -159,8 +159,9 @@ function load({ legacy = false, files = {} as Record<string, string> } = {}) {
     const actions = menus.get('directory').resolve({ sessionId: 'sess', path });
     actions.find((action: any) => action.id === 'rename').run();
     const overlay: Element = components.get('shell.overlay')({});
-    const [dialog] = mount(overlay)().children;
-    return mount(dialog)().props.submit('renamed');
+    const dialog = withProp(mount(overlay)(), 'dialog');
+    assert.ok(dialog, 'rename dialog');
+    return withProp(mount(dialog)(), 'submit')?.props.submit('renamed');
   };
   return { calls, closed, opened, tabs, openEditor, renameFolder };
 }
