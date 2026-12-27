@@ -73,6 +73,9 @@ function load({ legacy = false, files = {} as Record<string, string> } = {}) {
   const opened: string[] = [];
   const tabs: { id: string; kind: string; contentId: string }[] = [];
   const components = new Map<string, any>();
+  /** Every component by slot, for the slots several are registered on. */
+  const inSlot = new Map<string, any[]>();
+  let editorTab: any;
   const menus = new Map<string, any>();
   /** A Remote method: refuses the arguments the real gateway and service refuse. */
   const onFile = (answer: (absolutePath: string) => object) => async (_id: string, file: any) => {
@@ -90,7 +93,10 @@ function load({ legacy = false, files = {} as Record<string, string> } = {}) {
       const entries = register();
       if (typeof entries?.next === 'function') Array.from(entries);
     },
-    register: (at: { name: string }, component: any) => components.set(at.name, component),
+    register(at: { name: string }, component: any) {
+      components.set(at.name, component);
+      inSlot.set(at.name, [...(inSlot.get(at.name) ?? []), component]);
+    },
   };
   const ctx: any = {
     slots,
@@ -99,7 +105,11 @@ function load({ legacy = false, files = {} as Record<string, string> } = {}) {
     on: () => () => {},
     locale: { register: () => () => {}, bind: () => (key: string) => key },
     theme: { getTheme: () => ({ active: {} }) },
-    sidebarRightTabs: { register: () => {} },
+    sidebarRightTabs: {
+      register(tab: any) {
+        editorTab = tab;
+      },
+    },
     sidebarRight: {
       registerCloseHandler: () => {},
       tabsIn: () => tabs,
@@ -163,7 +173,7 @@ function load({ legacy = false, files = {} as Record<string, string> } = {}) {
     assert.ok(dialog, 'rename dialog');
     return withProp(mount(dialog)(), 'submit')?.props.submit('renamed');
   };
-  return { calls, closed, opened, tabs, openEditor, renameFolder };
+  return { calls, closed, opened, tabs, menus, inSlot, editorTab, openEditor, renameFolder };
 }
 
 /** The first element in a rendered tree with the given prop. */
@@ -212,4 +222,48 @@ test('unsaved edits in a tab the Host cannot place block a folder rename', async
   client.tabs.push({ id: 'relative', kind: 'dlf-editor', contentId: address('elsewhere/a.txt') });
   assert.equal(await client.renameFolder('/ws/folder'), 'entry.dirtyFolder');
   assert.deepEqual(client.closed, []);
+});
+
+test('a path on a remote execution host gets no action, a local one keeps them', () => {
+  const { inSlot, menus } = load();
+  const local = { sessionId: 'sess', absolutePath: '/ws/a.txt' };
+  for (const [slot, count] of [
+    ['sidebar.right.tab.files.actions', 3],
+    ['sidebar.right.tab.document.actions', 1],
+    ['sidebar.right.tab.document.unpreviewable', 1],
+  ] as const) {
+    const components = inSlot.get(slot) ?? [];
+    assert.equal(components.length, count, slot);
+    for (const component of components) {
+      assert.notEqual(component(local), null, slot);
+      assert.equal(component({ ...local, hostId: 'box' }), null, slot);
+    }
+  }
+  for (const [kind, ids] of [
+    ['directory', ['upload', 'rename', 'delete', 'zip']],
+    ['file', ['rename', 'delete']],
+  ] as const) {
+    const actions = (target: object) =>
+      menus
+        .get(kind)
+        .resolve({ sessionId: 'sess', path: '/ws/a', ...target })
+        .map((action: any) => action.id);
+    assert.deepEqual(actions({}), ids);
+    assert.deepEqual(actions({ hostId: 'box' }), []);
+  }
+});
+
+test('a tab address on a remote execution host is not taken for the same path here', async () => {
+  const client = load();
+  const { canOpen } = client.editorTab;
+  for (const suffix of ['?host=box', '?line=3&host=box', '?host=box#L3'])
+    assert.equal(canOpen(address('/ws/folder/a.txt') + suffix), false, suffix);
+  for (const suffix of ['', '?line=3', '?host=', '#?host=box'])
+    assert.equal(canOpen(address('/ws/folder/a.txt') + suffix), true, suffix);
+  client.tabs.push(
+    { id: 'local', kind: 'text', contentId: address('/ws/folder/a.txt') },
+    { id: 'remote', kind: 'text', contentId: `${address('/ws/folder/a.txt')}?host=box` },
+  );
+  assert.equal(await client.renameFolder('/ws/folder'), undefined);
+  assert.deepEqual(client.closed, ['local']);
 });

@@ -90,7 +90,7 @@ const hostCtx: SaveContext = {
     }),
   },
   workspaceFiles: {
-    scopeOf: async (sessionId) => ({ sessionId, roots: [{ rootDir: dir }] }),
+    scopeOf: async (sessionId) => ({ sessionId, roots: [{ host: { kind: 'local' } }] }),
     stat: async (_scope, file) => {
       assert.ok(typeof file === 'object' && file.path.startsWith('/'), 'absolute { path }');
       return { absolutePath: file.path };

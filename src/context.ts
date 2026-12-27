@@ -75,9 +75,15 @@ export interface SaveFs {
   ): Promise<WriteOutcome>;
 }
 
+/** A directory of a Session, and where it is: `local` is this Host, anything else a remote one. */
+export interface WorkspaceRoot {
+  host: { kind: string };
+}
+
 /** What a Session's files resolve against: `roots` since DSH 0.4.0-alpha.2, `workspaceRoot` before. */
 export type WorkspaceFileScope =
-  { sessionId: string; roots: readonly unknown[] } | { sessionId: string; workspaceRoot: string };
+  | { sessionId: string; roots: readonly WorkspaceRoot[] }
+  | { sessionId: string; workspaceRoot: string };
 
 export interface FileStat {
   absolutePath: string;

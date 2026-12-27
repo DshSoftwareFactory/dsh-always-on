@@ -92,6 +92,8 @@ interface HostOptions {
   extraRoots?: string[];
   /** The session's workspace root; defaults to the fixture workspace. */
   workspaceRoot?: string;
+  /** The session runs on a remote execution host, in a directory of the same path. */
+  remote?: boolean;
 }
 
 /** The Harness services the routes consume, built from the real packages. */
@@ -117,6 +119,8 @@ function realHost(mode: Mode = 'workspace-write', options: HostOptions = {}) {
   ctx.provide('sandboxPolicy', policy);
   ctx.provide('sessions', sessions);
   ctx.provide('sessionPersistence', sessionPersistence);
+  if (options.remote === true)
+    ctx.provide('workingDirectory', { host: () => ({ id: 'box', cwd: workspaceRoot }) });
   const Backend = options.backend === 'local' ? LocalFileSystem : SandboxedFileSystem;
   const fs = new Backend(ctx, { cwd: workspace, diffBasisMaxBytes: 1 << 20 });
   const workspaceFiles = new WorkspaceFiles(ctx, {
@@ -1387,4 +1391,36 @@ test('upload: the no-hard-link fallback copies exclusively and never removes a t
     (error: NodeJS.ErrnoException) => error.code === 'EEXIST',
   );
   assert.deepEqual(stray(dir, ['source', 'copy', 'taken', 'linked']), []);
+});
+
+test('a session on a remote execution host changes nothing here, in any sandbox mode', async () => {
+  const dir = join(workspace, 'remote');
+  tree(dir);
+  const file = join(dir, 'a.txt');
+  const gone = join(dir, 'gone.txt');
+  writeFileSync(gone, 'G');
+  const { restoreToken } = await (await remove(realHost().save, gone)).json();
+  const before = readdirSync(dir, { recursive: true }).sort();
+  for (const mode of ['workspace-write', 'danger-full-access'] as const) {
+    const host = realHost(mode, { remote: true }).save;
+    const answers = {
+      save: await save(host, { path: file, content: 'x', force: true }),
+      createFile: await create(host, { directory: dir, name: 'new.txt' }),
+      createFolder: await createFolder(host, { directory: dir, name: 'new' }),
+      renameFile: await rename(host, file, 'b.txt'),
+      renameFolder: await renameFolder(host, join(dir, 'inner'), 'inner2'),
+      deleteFile: await remove(host, file),
+      deleteFolder: await entry(handleDeleteFolder, host, { path: join(dir, 'inner') }),
+      restore: await restore(host, restoreToken),
+      upload: await upload(host, { directory: dir, name: 'up.txt' }, 'x'),
+    };
+    for (const [action, res] of Object.entries(answers)) {
+      assert.equal(res.status, 422, `${action} in ${mode}`);
+      assert.match((await res.json()).error, /not possible here/, action);
+    }
+    assert.deepEqual(readdirSync(dir, { recursive: true }).sort(), before);
+    assert.equal(readFileSync(file, 'utf8'), 'A');
+  }
+  // The refusals did not use up the delete: the local session can still restore it.
+  assert.equal((await restore(realHost().save, restoreToken)).status, 200);
 });

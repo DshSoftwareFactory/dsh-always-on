@@ -50,6 +50,7 @@ test('status mappings: Harness codes, then Node codes for mutations', () => {
   assert.equal(failureStatus(coded('FS_SANDBOX_DENIED')), 403);
   assert.equal(failureStatus({ remote: { code: 'workspace-file/not-found' } }), 404);
   assert.equal(failureStatus(coded('FS_STALE_VERSION')), 409);
+  assert.equal(failureStatus(coded('workspace-file/host-not-authorized')), 422);
   for (const code of ['EACCES', 'EPERM', 'EROFS']) assert.equal(mutationStatus(coded(code)), 403);
   assert.equal(mutationStatus(coded('ENOENT')), 404);
   assert.equal(mutationStatus(coded('FS_SANDBOX_DENIED')), 403);

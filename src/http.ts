@@ -96,12 +96,13 @@ export function failureStatus(error: unknown): number {
   if (
     code === 'workspace-file/not-regular-file' ||
     code === 'workspace-file/outside-workspace' ||
-    code === 'workspace-file/host-not-authorized' ||
     code === 'FS_NOT_REGULAR_FILE' ||
     code === 'FS_PERMISSION_DENIED' ||
     code === 'FS_SANDBOX_DENIED'
   )
     return 403;
+  // The file is on a remote execution host: like a path with no verified Host path.
+  if (code === 'workspace-file/host-not-authorized') return 422;
   return 500;
 }
 

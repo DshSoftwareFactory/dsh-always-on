@@ -482,11 +482,16 @@ span:has(+[data-presented-files-row]){display:none}
       return `${FILE_ADDRESS_PREFIX}session/${encodeSegment(sessionId)}/${normalized.split('/').map(encodeSegment).join('/')}`;
     }
 
-    /** { sessionId, path } of a session file address, or undefined. */
+    /**
+     * { sessionId, path } of a session file address, or undefined. Also
+     * undefined with a `?host=` (DSH >= 0.4.0-alpha.2): that file is on a
+     * remote execution host, and its path would name another one here.
+     */
     function parseFileAddress(address: unknown): { sessionId: string; path: string } | undefined {
       try {
         if (typeof address !== 'string' || !address.startsWith(FILE_ADDRESS_PREFIX))
           return undefined;
+        if (/^[^?#]*\?(?:[^#]*&)?host=[^&#]/.test(address)) return undefined;
         const end = address.search(/[?#]/);
         const [scope, id, ...segments] = address
           .slice(FILE_ADDRESS_PREFIX.length, end === -1 ? undefined : end)
@@ -2650,7 +2655,7 @@ span:has(+[data-presented-files-row]){display:none}
         target: 'file' | 'directory';
         order: number;
         resolve(
-          target: { sessionId: string; path: string },
+          target: { sessionId: string; path: string; hostId?: string },
           signal: AbortSignal,
         ): readonly MenuAction[] | Promise<readonly MenuAction[]>;
       }): () => void;
@@ -2775,18 +2780,29 @@ span:has(+[data-presented-files-row]){display:none}
 
         // ── download + show files ──
         const SessionShowFiles = () => h(ShowFiles, { sidebarRight: ctx.sidebarRight, t });
-        const FilesTabNewFile = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
-          h(CreateButton, { ...props, kind: 'file', sidebarRight: ctx.sidebarRight, t });
-        const FilesTabNewFolder = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
-          h(CreateButton, { ...props, kind: 'folder', sidebarRight: ctx.sidebarRight, t });
-        const FilesTabUpload = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
-          h(UploadButton, { ...props, t });
+        /** What the slots that act on a path are given. */
+        interface PathProps {
+          sessionId?: unknown;
+          absolutePath?: unknown;
+          /** The remote execution host the path is on (DSH >= 0.4.0-alpha.2); absent for this Host. */
+          hostId?: unknown;
+        }
+        /** Shows nothing for a remote path: the plugin's routes would act on the same path on this Host. */
+        const localOnly = (render: (props: PathProps) => unknown) => (props: PathProps) =>
+          props.hostId === undefined ? render(props) : null;
+        const FilesTabNewFile = localOnly((props) =>
+          h(CreateButton, { ...props, kind: 'file', sidebarRight: ctx.sidebarRight, t }),
+        );
+        const FilesTabNewFolder = localOnly((props) =>
+          h(CreateButton, { ...props, kind: 'folder', sidebarRight: ctx.sidebarRight, t }),
+        );
+        const FilesTabUpload = localOnly((props) => h(UploadButton, { ...props, t }));
 
         const FileRouteDownload = (props: { actionUrl?: unknown }) => {
           const url = routeUrl(props.actionUrl);
           return url === undefined ? null : h(DownloadButton, { url, t });
         };
-        const PathActions = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
+        const PathActions = localOnly((props) =>
           typeof props.absolutePath === 'string'
             ? h(
                 React.Fragment,
@@ -2799,11 +2815,13 @@ span:has(+[data-presented-files-row]){display:none}
                 }),
                 h(DownloadButton, { url: pathUrl(props.absolutePath), t }),
               )
-            : null;
-        const PathDownloadProminent = (props: { absolutePath?: unknown }) =>
+            : null,
+        );
+        const PathDownloadProminent = localOnly((props) =>
           typeof props.absolutePath === 'string'
             ? h(DownloadButton, { url: pathUrl(props.absolutePath), large: true, t })
-            : null;
+            : null,
+        );
 
         const slots: Record<string, (props: any) => any> = {
           'deliverables.file.actions': FileRouteDownload,
@@ -2926,7 +2944,8 @@ span:has(+[data-presented-files-row]){display:none}
                 id: 'always-on.directory',
                 target: 'directory',
                 order: 300,
-                resolve: ({ sessionId, path }) => {
+                resolve: ({ sessionId, path, hostId }) => {
+                  if (hostId !== undefined) return []; // same rule as localOnly
                   const target = targetOf('folder', sessionId, path);
                   return [
                     {
@@ -2957,7 +2976,8 @@ span:has(+[data-presented-files-row]){display:none}
                 id: 'always-on.file',
                 target: 'file',
                 order: 300,
-                resolve: ({ sessionId, path }) => entryActions(targetOf('file', sessionId, path)),
+                resolve: ({ sessionId, path, hostId }) =>
+                  hostId === undefined ? entryActions(targetOf('file', sessionId, path)) : [],
               }),
             'always-on: file menu',
           );
