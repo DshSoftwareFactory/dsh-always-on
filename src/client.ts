@@ -145,6 +145,8 @@ window.__ModuleLoader__.load({
       'create.noFolder': 'That folder no longer exists.',
       'mutation.noSession': 'This session no longer exists.',
       'mutation.unmapped': 'Not possible here: this file is not on the Harness host.',
+      'mutation.hostUnverified':
+        'The Harness could not verify which machine this session runs on. Try again.',
       'rename.folderTitle': 'Rename or move folder',
       'rename.missingFolder': 'That folder no longer exists.',
       'rename.intoItself': 'A folder cannot be moved into itself.',
@@ -241,6 +243,7 @@ window.__ModuleLoader__.load({
       'create.noFolder': '该文件夹已不存在。',
       'mutation.noSession': '此会话已不存在。',
       'mutation.unmapped': '此处无法操作：该文件不在 Harness 主机上。',
+      'mutation.hostUnverified': 'Harness 无法确认此会话在哪台机器上运行，请重试。',
       'rename.folderTitle': '重命名或移动文件夹',
       'rename.missingFolder': '该文件夹已不存在。',
       'rename.intoItself': '不能把文件夹移动到它自身之中。',
@@ -482,11 +485,16 @@ span:has(+[data-presented-files-row]){display:none}
       return `${FILE_ADDRESS_PREFIX}session/${encodeSegment(sessionId)}/${normalized.split('/').map(encodeSegment).join('/')}`;
     }
 
-    /** { sessionId, path } of a session file address, or undefined. */
+    /**
+     * { sessionId, path } of a session file address, or undefined. Also
+     * undefined with a `?host=` (DSH >= 0.4.0-alpha.2): that file is on a
+     * remote execution host, and its path would name another one here.
+     */
     function parseFileAddress(address: unknown): { sessionId: string; path: string } | undefined {
       try {
         if (typeof address !== 'string' || !address.startsWith(FILE_ADDRESS_PREFIX))
           return undefined;
+        if (/^[^?#]*\?(?:[^#]*&)?host=[^&#]/.test(address)) return undefined;
         const end = address.search(/[?#]/);
         const [scope, id, ...segments] = address
           .slice(FILE_ADDRESS_PREFIX.length, end === -1 ? undefined : end)
@@ -690,6 +698,10 @@ span:has(+[data-presented-files-row]){display:none}
         .every((s) => s.length > 0 && s !== '.' && s !== '..' && s.trim() === s);
     }
 
+    /** Whether the plugin's Host half answered 503 (HOST_UNVERIFIED in src/http.ts), not a proxy in front of it. */
+    const hostUnverified = (status: number, error: unknown) =>
+      status === 503 && error === 'session host not verified';
+
     /**
      * Message key for a failed mutation response. A 404 means a missing session
      * (the Host says so in `error`), else the folder a create targets or the
@@ -705,6 +717,7 @@ span:has(+[data-presented-files-row]){display:none}
       if (status === 422) return 'mutation.unmapped';
       if (status === 400) return 'create.invalid';
       if (status === 403) return 'create.denied';
+      if (hostUnverified(status, body?.error)) return 'mutation.hostUnverified';
       return 'create.failed';
     }
 
@@ -897,7 +910,7 @@ span:has(+[data-presented-files-row]){display:none}
       denied: number;
       failed: number;
       cancelled: boolean;
-      /** Set when the folder is gone or the session unknown: the whole batch is refused. */
+      /** Set when the folder is gone, or the session unknown or not verified here: the whole batch is refused. */
       fatal?: string | undefined;
       abort: () => void;
     }
@@ -922,6 +935,7 @@ span:has(+[data-presented-files-row]){display:none}
           fatal: result.error === 'session not found' ? 'mutation.noSession' : 'create.noFolder',
         };
       if (result.status === 422) return { fatal: 'mutation.unmapped' };
+      if (hostUnverified(result.status, result.error)) return { fatal: 'mutation.hostUnverified' };
       return 'failed';
     }
     const UPLOAD_OUTCOMES: Record<number, 'uploaded' | 'skipped' | 'tooLarge' | 'denied'> = {
@@ -2387,7 +2401,14 @@ span:has(+[data-presented-files-row]){display:none}
                 key: answered && response.status === 404 ? 'editor.gone' : 'editor.noRoute',
               });
             } else if (response.status === 413) setSave({ state: 'error', key: 'editor.tooLarge' });
-            else setSave({ state: 'error', key: 'editor.saveError' });
+            else {
+              const error = answered ? (await response.json())?.error : undefined;
+              const unverified = hostUnverified(response.status, error);
+              setSave({
+                state: 'error',
+                key: unverified ? 'mutation.hostUnverified' : 'editor.saveError',
+              });
+            }
           } catch {
             setSave({ state: 'error', key: 'editor.saveError' });
           }
@@ -2650,7 +2671,7 @@ span:has(+[data-presented-files-row]){display:none}
         target: 'file' | 'directory';
         order: number;
         resolve(
-          target: { sessionId: string; path: string },
+          target: { sessionId: string; path: string; hostId?: string },
           signal: AbortSignal,
         ): readonly MenuAction[] | Promise<readonly MenuAction[]>;
       }): () => void;
@@ -2775,18 +2796,29 @@ span:has(+[data-presented-files-row]){display:none}
 
         // ── download + show files ──
         const SessionShowFiles = () => h(ShowFiles, { sidebarRight: ctx.sidebarRight, t });
-        const FilesTabNewFile = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
-          h(CreateButton, { ...props, kind: 'file', sidebarRight: ctx.sidebarRight, t });
-        const FilesTabNewFolder = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
-          h(CreateButton, { ...props, kind: 'folder', sidebarRight: ctx.sidebarRight, t });
-        const FilesTabUpload = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
-          h(UploadButton, { ...props, t });
+        /** What the slots that act on a path are given. */
+        interface PathProps {
+          sessionId?: unknown;
+          absolutePath?: unknown;
+          /** The remote execution host the path is on (DSH >= 0.4.0-alpha.2); absent for this Host. */
+          hostId?: unknown;
+        }
+        /** Shows nothing for a remote path: the plugin's routes would act on the same path on this Host. */
+        const localOnly = (render: (props: PathProps) => unknown) => (props: PathProps) =>
+          props.hostId === undefined ? render(props) : null;
+        const FilesTabNewFile = localOnly((props) =>
+          h(CreateButton, { ...props, kind: 'file', sidebarRight: ctx.sidebarRight, t }),
+        );
+        const FilesTabNewFolder = localOnly((props) =>
+          h(CreateButton, { ...props, kind: 'folder', sidebarRight: ctx.sidebarRight, t }),
+        );
+        const FilesTabUpload = localOnly((props) => h(UploadButton, { ...props, t }));
 
         const FileRouteDownload = (props: { actionUrl?: unknown }) => {
           const url = routeUrl(props.actionUrl);
           return url === undefined ? null : h(DownloadButton, { url, t });
         };
-        const PathActions = (props: { sessionId?: unknown; absolutePath?: unknown }) =>
+        const PathActions = localOnly((props) =>
           typeof props.absolutePath === 'string'
             ? h(
                 React.Fragment,
@@ -2799,11 +2831,13 @@ span:has(+[data-presented-files-row]){display:none}
                 }),
                 h(DownloadButton, { url: pathUrl(props.absolutePath), t }),
               )
-            : null;
-        const PathDownloadProminent = (props: { absolutePath?: unknown }) =>
+            : null,
+        );
+        const PathDownloadProminent = localOnly((props) =>
           typeof props.absolutePath === 'string'
             ? h(DownloadButton, { url: pathUrl(props.absolutePath), large: true, t })
-            : null;
+            : null,
+        );
 
         const slots: Record<string, (props: any) => any> = {
           'deliverables.file.actions': FileRouteDownload,
@@ -2926,7 +2960,8 @@ span:has(+[data-presented-files-row]){display:none}
                 id: 'always-on.directory',
                 target: 'directory',
                 order: 300,
-                resolve: ({ sessionId, path }) => {
+                resolve: ({ sessionId, path, hostId }) => {
+                  if (hostId !== undefined) return []; // same rule as localOnly
                   const target = targetOf('folder', sessionId, path);
                   return [
                     {
@@ -2957,7 +2992,8 @@ span:has(+[data-presented-files-row]){display:none}
                 id: 'always-on.file',
                 target: 'file',
                 order: 300,
-                resolve: ({ sessionId, path }) => entryActions(targetOf('file', sessionId, path)),
+                resolve: ({ sessionId, path, hostId }) =>
+                  hostId === undefined ? entryActions(targetOf('file', sessionId, path)) : [],
               }),
             'always-on: file menu',
           );

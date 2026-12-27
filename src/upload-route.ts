@@ -36,6 +36,7 @@ const fail = failWith(
     411: 'length required',
     413: 'too large',
     415: 'content type must be application/octet-stream',
+    422: 'not possible here',
   },
   'failed',
 );

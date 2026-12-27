@@ -11,7 +11,13 @@ export const CREATE_FILE_PATH = '/api/create.file';
 export const CREATE_FOLDER_PATH = '/api/create.folder';
 
 const fail = failWith(
-  { 400: 'invalid request', 403: 'not permitted', 404: 'not found', 409: 'already exists' },
+  {
+    400: 'invalid request',
+    403: 'not permitted',
+    404: 'not found',
+    409: 'already exists',
+    422: 'not possible here',
+  },
   'failed',
 );
 

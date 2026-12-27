@@ -90,7 +90,7 @@ const hostCtx: SaveContext = {
     }),
   },
   workspaceFiles: {
-    scopeOf: async (sessionId) => ({ sessionId, roots: [{ rootDir: dir }] }),
+    scopeOf: async (sessionId) => ({ sessionId, roots: [{ host: { kind: 'local' } }] }),
     stat: async (_scope, file) => {
       assert.ok(typeof file === 'object' && file.path.startsWith('/'), 'absolute { path }');
       return { absolutePath: file.path };
@@ -1283,6 +1283,56 @@ await check(
     await reply(422, 'path has no verified Host path');
     await page.press('[data-dlf-dialog] input', 'Enter');
     await alert(/mutation\.unmapped/);
+  },
+);
+
+await check(
+  'a session host the Harness cannot verify is named by the dialog, the upload toast and the editor',
+  async (page) => {
+    const refuse = (route: any) =>
+      route.fulfill({
+        status: 503,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'session host not verified' }),
+      });
+    for (const path of ['create.file', 'upload.file', 'save.file'])
+      await page.route(`**/api/${path}*`, refuse);
+    const shows = (selector: string, text: string) =>
+      page.waitForFunction(
+        ([at, key]: string[]) => document.querySelector(at!)?.textContent?.includes(key!),
+        [selector, text],
+        { timeout: 8000 },
+      );
+    await page.goto(`${base}/?what=newfile&abs=${encodeURIComponent(dir)}`);
+    await page.click('[data-new-file]');
+    await page.fill('[data-dlf-dialog] input', 'x.txt');
+    await page.press('[data-dlf-dialog] input', 'Enter');
+    await shows('[data-dlf-dialog] [role=alert]', 'mutation.hostUnverified');
+
+    await page.goto(`${base}/?what=upload&abs=${encodeURIComponent(dir)}`);
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.click('[data-upload-files]'),
+    ]);
+    await chooser.setFiles([{ name: 'x.txt', mimeType: 'text/plain', buffer: Buffer.from('x') }]);
+    await shows('[data-dlf-upload=done]', 'mutation.hostUnverified');
+
+    const f = join(dir, 'unverified.txt');
+    writeFileSync(f, 'a');
+    await open(page, f);
+    const frame = await monacoFrame(page);
+    await frame.click('.monaco-editor .view-lines');
+    await page.keyboard.type('x');
+    await page.keyboard.press('Control+s');
+    await shows('.dlf-ed-status', 'mutation.hostUnverified');
+    // The same status from a proxy in front of the Harness says nothing about the session.
+    await page.unroute('**/api/save.file*');
+    await page.route('**/api/save.file', (route: any) =>
+      route.fulfill({ status: 503, contentType: 'text/html', body: '<h1>503</h1>' }),
+    );
+    await page.keyboard.press('Control+s');
+    await shows('.dlf-ed-status', 'editor.saveError');
+    assert.equal(readFileSync(f, 'utf8'), 'a');
   },
 );
 

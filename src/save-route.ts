@@ -18,6 +18,7 @@ const fail = failWith(
     409: 'file changed on disk',
     413: 'file too large',
     415: 'not a text file',
+    422: 'not possible here',
   },
   'save failed',
 );

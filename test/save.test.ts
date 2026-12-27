@@ -169,7 +169,7 @@ test('a file on an execution host the plugin cannot reach is refused, not saved 
     content: 'x',
     force: true,
   });
-  assert.equal(res.status, 403);
+  assert.equal(res.status, 422);
   assert.equal(readFileSync(file, 'utf8'), 'one\n');
 });
 
