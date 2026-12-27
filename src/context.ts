@@ -28,8 +28,7 @@ export interface FsInfo {
 
 /** Mirrors the Harness's FsWriteIntent: a version guard always carries its version. */
 export type WriteIntent =
-  | { kind: 'replaceIfVersion'; version: string }
-  | { kind: 'createIfAbsent' };
+  { kind: 'replaceIfVersion'; version: string } | { kind: 'createIfAbsent' };
 
 export interface WriteOutcome {
   version: string;
@@ -78,8 +77,7 @@ export interface SaveFs {
 
 /** What a Session's files resolve against: `roots` since DSH 0.4.0-alpha.2, `workspaceRoot` before. */
 export type WorkspaceFileScope =
-  | { sessionId: string; roots: readonly unknown[] }
-  | { sessionId: string; workspaceRoot: string };
+  { sessionId: string; roots: readonly unknown[] } | { sessionId: string; workspaceRoot: string };
 
 export interface FileStat {
   absolutePath: string;
