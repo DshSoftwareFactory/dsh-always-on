@@ -30,6 +30,13 @@ export interface FsInfo {
 export type WriteIntent =
   { kind: 'replaceIfVersion'; version: string } | { kind: 'createIfAbsent' };
 
+/** Mirrors the Harness's FsWriteOptions (DSH >= 0.4.1-alpha.1), which carry the guard. */
+export interface WriteOptions {
+  kind?: undefined;
+  createMode: number;
+  expected?: WriteIntent | undefined;
+}
+
 export interface WriteOutcome {
   version: string;
   operation: string;
@@ -66,10 +73,11 @@ export interface SaveFs {
   processPathFromHostPath(hostPath: string): string | undefined;
   resolve(path: string, options?: { signal?: AbortSignal | undefined }): Promise<FsTarget>;
   stat(target: FsTarget, signal?: AbortSignal): Promise<FsInfo | undefined>;
+  /** Called through writeText (src/write-text.ts), which knows both APIs. */
   writeText(
     target: FsTarget,
     content: string,
-    intent: WriteIntent | undefined,
+    guard: WriteIntent | WriteOptions | undefined,
     signal: AbortSignal | undefined,
     policy: SandboxPolicy,
   ): Promise<WriteOutcome>;

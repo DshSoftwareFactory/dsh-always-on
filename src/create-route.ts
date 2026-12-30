@@ -6,6 +6,7 @@ import { failureStatus, failWith, handlePost, json, jsonObject, mutationStatus }
 import { undoMkdir } from './paths.ts';
 import { policyFor } from './session-policy.ts';
 import { parseTarget, type Target } from './target.ts';
+import { writeText } from './write-text.ts';
 
 export const CREATE_FILE_PATH = '/api/create.file';
 export const CREATE_FOLDER_PATH = '/api/create.folder';
@@ -52,7 +53,7 @@ export function handleCreateFile(ctx: SaveContext, request: Request): Promise<Re
     const target = await fs.resolve(processPath, { signal });
     if ((await fs.stat(target, signal)) !== undefined) return fail(409);
 
-    const outcome = await fs.writeText(target, '', { kind: 'createIfAbsent' }, signal, policy);
+    const outcome = await writeText(fs, target, '', { kind: 'createIfAbsent' }, signal, policy);
     return json(201, {
       absolutePath: target.displayPath ?? processPath,
       version: outcome.version,

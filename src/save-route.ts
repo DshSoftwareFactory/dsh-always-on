@@ -5,6 +5,7 @@ import { assertWritable } from './fence.ts';
 import { failureStatus, failWith, handlePost, json, jsonObject, registerRoute } from './http.ts';
 import { statSessionFile } from './session-file.ts';
 import { policyFor } from './session-policy.ts';
+import { writeText } from './write-text.ts';
 
 export const SAVE_PATH = '/api/save.file';
 /** Largest file the editor opens or saves; also bounds the request body. */
@@ -87,7 +88,7 @@ export function handleSave(ctx: SaveContext, request: Request): Promise<Response
       input.force || input.expectedVersion === undefined
         ? undefined
         : { kind: 'replaceIfVersion', version: input.expectedVersion };
-    const outcome = await fs.writeText(target, input.content, intent, signal, policy);
+    const outcome = await writeText(fs, target, input.content, intent, signal, policy);
     return json(200, { version: outcome.version, operation: outcome.operation });
   });
 }

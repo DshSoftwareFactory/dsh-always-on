@@ -11,6 +11,7 @@ import type {
   SaveContext,
   SaveRegisterContext,
   WriteIntent,
+  WriteOptions,
 } from '../src/context.ts';
 import { handleSave, MAX_SAVE_BYTES, registerSaveRoute } from '../src/save-route.ts';
 import { fakeWorkspaceFiles } from './fake-workspace-files.ts';
@@ -29,7 +30,7 @@ const coded = (code: string) => Object.assign(new Error(code), { code });
 interface Write {
   target: FsTarget;
   content: string;
-  intent: WriteIntent | undefined;
+  intent: WriteIntent | WriteOptions | undefined;
   policy: SandboxPolicy;
 }
 
