@@ -6,9 +6,10 @@
  * them, over a temporary directory. These pin what the fakes in
  * route.test.ts / save.test.ts can only assume: that the plugin really cannot
  * write outside a session's sandbox, through a symlink, or in read-only mode.
- * The installed packages have the `workspaceFiles` API of DSH >= 0.4.0-alpha.2;
- * the earlier one, which src/session-file.ts also speaks, is only faked
- * (fake-workspace-files.ts).
+ * The installed packages have the `workspaceFiles` API of DSH >= 0.4.0-alpha.2
+ * and the `fs.writeText` one of DSH >= 0.4.1-alpha.1; the earlier ones, which
+ * src/session-file.ts and src/write-text.ts also speak, are only faked
+ * (fake-workspace-files.ts, write-text.test.ts).
  */
 import assert from 'node:assert/strict';
 import {
